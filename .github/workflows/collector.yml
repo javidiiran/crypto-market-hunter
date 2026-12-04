@@ -46,6 +46,14 @@ jobs:
           else
             echo "No prior database artifact; starting a fresh SQLite database."
           fi
+      - name: Restore legacy cache if no artifact exists
+        if: hashFiles('data/market_hunter.sqlite3') == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: data/market_hunter.sqlite3*
+          key: market-hunter-db-migration
+          restore-keys: |
+            market-hunter-db-
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
       - name: Compile Python sources
