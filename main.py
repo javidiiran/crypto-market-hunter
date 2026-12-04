@@ -8,7 +8,6 @@ import time
 from datetime import datetime, timezone
 
 from config import CYCLE_SECONDS, SESSION_SECONDS, SYMBOLS_PER_CYCLE, TIMEFRAMES
-from collector.derivatives import collect_derivatives_snapshot
 from collector.market_data import KrakenFuturesClient
 from collector.orderbook import collect_orderbook
 from collector.trades import collect_trades
@@ -75,9 +74,6 @@ class Collector:
 
         self.db.save_instruments(instruments, set(active))
         self.db.save_tickers(tickers)
-        collect_derivatives_snapshot(self.db, tickers)
-        self.db.save_raw("instruments", None, instruments_payload)
-        self.db.save_raw("tickers", None, tickers_payload)
 
         cursor = int(self.db.get_state("symbol_cursor", "0")) % len(active)
         count = min(SYMBOLS_PER_CYCLE, len(active))
@@ -93,7 +89,6 @@ class Collector:
                     payload = self.client.get_candles(symbol, timeframe)
                     candles = _extract_list(payload, "candles", "data")
                     candles_saved += self.db.save_candles(symbol, timeframe, candles)
-                    self.db.save_raw(f"candles_{timeframe}", symbol, payload)
                 except Exception as exc:
                     self.db.save_error(f"candles_{timeframe}", symbol, str(exc))
                     log.warning("Candles failed %s %s: %s", symbol, timeframe, exc)
