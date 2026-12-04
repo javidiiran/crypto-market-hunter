@@ -29,7 +29,7 @@ All timestamps are stored in UTC. SQLite uses WAL mode and idempotent keys to av
 
 GitHub Actions starts a bounded collection session every five minutes. Each session has a 120-second cycle target and runs for about 4 minutes and 30 seconds. A rotating batch is intentional: requesting every timeframe, order book, and trade history for every contract every two minutes can overload public endpoints and cause rate limiting. All active contracts are included in the rotation, but each symbol's detailed data is sampled in turn rather than fetched simultaneously.
 
-GitHub-hosted runners are ephemeral. The workflow restores the latest SQLite snapshot from a rolling GitHub Actions artifact, uploads the updated database, and deletes older snapshots. The artifact is retained for seven days and refreshed by the scheduled collector. This is a practical starter persistence layer, **not a permanent database archive**; for long-term production research, move SQLite to durable object storage or a managed database.
+GitHub-hosted runners are ephemeral. When the four Cloudflare R2 repository secrets are configured, each successful scheduled collection run restores the SQLite snapshot from R2 and uploads the updated database back to the same bucket. A rolling seven-day GitHub Actions artifact remains as a fallback backup. Scheduled starts are best-effort and may be delayed by GitHub; this is not a guaranteed real-time 24/7 service.
 
 ## Research pipeline
 
@@ -44,7 +44,7 @@ Forward labels are created only after the future window exists. For each candle,
 
 The baseline backtester evaluates an explicit exploratory condition: 1h absolute move between 1% and 3%, 20-bar volume ratio at least 1.5, and MACD histogram aligned with direction. It reports resolved sample count and hit rate; overlapping observations are not independent and results are not a guarantee of future performance.
 
-Market Hunter creates a heuristic watchlist using early momentum, abnormal volume, MACD alignment, RSI context, and ATR. Scores are ranking points, **not probabilities or confirmed signals**.
+Market Hunter creates a heuristic watchlist using early momentum, abnormal volume, MACD alignment, RSI context, and ATR. The daily pattern miner searches for single- and two-condition rules associated with +10% or -10% first-touch outcomes over 10h and 20h. Candidate rules use chronological 60/20/20 train/validation/test splits: thresholds are learned on the oldest segment, selected on validation, and separately reported on the newest holdout. The Hunter can add ranking points when current features match a mined rule that also has holdout support. Scores and historical precision are research statistics, **not probabilities or confirmed signals**. Overlapping future windows and cross-symbol dependence can inflate apparent sample counts.
 
 ### Run locally
 
