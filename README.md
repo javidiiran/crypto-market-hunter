@@ -27,7 +27,7 @@ All timestamps are stored in UTC. SQLite uses WAL mode and idempotent keys to av
 
 ### Collection cadence and coverage
 
-GitHub Actions starts a bounded collection session every five minutes. Each session has a 120-second cycle target and runs for about 4 minutes and 30 seconds. A rotating batch is intentional: requesting every timeframe, order book, and trade history for every contract every two minutes can overload public endpoints and cause rate limiting. All active contracts are included in the rotation, but each symbol's detailed data is sampled in turn rather than fetched simultaneously.
+GitHub Actions starts a bounded collection session every five minutes. Each session runs for about 3 minutes with a 120-second cycle target, leaving time for database synchronization before the next scheduled start. A rotating batch is intentional: requesting every timeframe, order book, and trade history for every contract every two minutes can overload public endpoints and cause rate limiting. All active contracts are included in the rotation, but each symbol's detailed data is sampled in turn rather than fetched simultaneously.
 
 GitHub-hosted runners are ephemeral. When the four Cloudflare R2 repository secrets are configured, each successful scheduled collection run restores the SQLite snapshot from R2 and uploads the updated database back to the same bucket. A rolling seven-day GitHub Actions artifact remains as a fallback backup. Scheduled starts are best-effort and may be delayed by GitHub; this is not a guaranteed real-time 24/7 service.
 
@@ -65,6 +65,7 @@ Run the research pipeline after enough history has accumulated:
 
 \`\`\`bash
 python -m analysis.analyzer
+python -m analysis.pattern_miner
 python -m analysis.backtester
 python -m analysis.hunter
 \`\`\`
@@ -78,7 +79,9 @@ Optional tuning is documented in \`config.py\`. Public endpoints require no API 
 - Manual run: Actions → Kraken Futures Collector and Research → Run workflow.
 - Python compilation and deterministic unit tests run before collection.
 - Each job is bounded and exits cleanly; it does not pretend a hosted runner can run forever.
-- The latest SQLite artifact is restored and replaced automatically; only the newest snapshot is retained.
+- When configured, Cloudflare R2 is the persistent SQLite store and is synchronized after each collection run; the latest seven-day GitHub artifact is retained as a fallback.
+
+To enable R2, create a private bucket (for example `scanner2-backups`) and add these repository Actions secrets: `CLOUDFLARE_R2_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, and `CLOUDFLARE_R2_BUCKET`.
 
 ## Database
 
