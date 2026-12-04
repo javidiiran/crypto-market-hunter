@@ -22,10 +22,10 @@ jobs:
       DB_PATH: data/market_hunter.sqlite3
       CYCLE_SECONDS: "120"
       SESSION_SECONDS: "270"
-      SYMBOLS_PER_CYCLE: "8"
-      REQUEST_TIMEOUT: "15"
+      SYMBOLS_PER_CYCLE: "4"
+      REQUEST_TIMEOUT: "10"
       REQUEST_PAUSE_SECONDS: "0.25"
-      MAX_RETRIES: "3"
+      MAX_RETRIES: "1"
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
