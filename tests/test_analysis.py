@@ -7,6 +7,8 @@ from database.db import Database
 
 from analysis.feature_engine import build_features
 from analysis.analyzer import label_future
+from analysis.pattern_miner import _condition_match, _metrics, _quantile
+from analysis.hunter import _matches
 
 
 class FeatureEngineTests(unittest.TestCase):
@@ -58,6 +60,22 @@ class FeatureEngineTests(unittest.TestCase):
             count = db.conn.execute("SELECT COUNT(*) FROM candles").fetchone()[0]
             self.assertEqual(count, 1)
             db.close()
+
+    def test_pattern_conditions_and_metrics(self):
+        rows = [
+            {"volume_ratio_20": 2.5, "return_1h_pct": 1.2, "target": 1},
+            {"volume_ratio_20": 1.0, "return_1h_pct": -0.5, "target": 0},
+            {"volume_ratio_20": 3.0, "return_1h_pct": 2.0, "target": 1},
+        ]
+        condition = {"feature": "volume_ratio_20", "op": ">=", "threshold": 2.0}
+        self.assertTrue(_condition_match(rows[0], condition))
+        self.assertFalse(_condition_match(rows[1], condition))
+        result = _metrics(rows, [condition])
+        self.assertEqual(result["support"], 2)
+        self.assertEqual(result["hits"], 2)
+        self.assertEqual(result["precision"], 1.0)
+        self.assertTrue(_matches(rows[2], [condition]))
+        self.assertAlmostEqual(_quantile([1.0, 2.0, 3.0, 4.0], 0.5), 3.0)
 
 
 if __name__ == "__main__":
