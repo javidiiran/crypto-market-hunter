@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "*/5 * * * *"
-    - cron: "0 0 * * *"
+    - cron: "7 0 * * *"
 
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
       - name: Run bounded collector session
         run: python main.py --session-seconds 270
       - name: Analyze market history
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 0 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
         run: python -m analysis.analyzer
       - name: Evaluate baseline backtest
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 0 * * *'
