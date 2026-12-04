@@ -1,4 +1,9 @@
 import unittest
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from database.db import Database
 
 from analysis.feature_engine import build_features
 from analysis.analyzer import label_future
@@ -39,6 +44,20 @@ class FeatureEngineTests(unittest.TestCase):
         future = [{"high": 111.0, "low": 89.0}]
         outcome, _, _ = label_future(100.0, future)
         self.assertEqual(outcome, "AMBIGUOUS_SAME_BAR")
+
+    def test_database_discards_forming_candle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Database(Path(folder) / "test.sqlite3")
+            now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+            candles = [
+                {"time": now_ms - 600_000, "open": 100, "high": 102, "low": 99, "close": 101, "volume": 10},
+                {"time": now_ms - 1_000, "open": 101, "high": 103, "low": 100, "close": 102, "volume": 12},
+            ]
+            saved = db.save_candles("PF_XBTUSD", "5m", candles)
+            self.assertEqual(saved, 1)
+            count = db.conn.execute("SELECT COUNT(*) FROM candles").fetchone()[0]
+            self.assertEqual(count, 1)
+            db.close()
 
 
 if __name__ == "__main__":
