@@ -1,6 +1,8 @@
 name: Kraken Futures Collector
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: "*/5 * * * *"
@@ -37,7 +39,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/market_hunter.sqlite3*
-          key: market-hunter-db-\${{ github.run_id }}-\${{ github.run_attempt }}
+          key: market-hunter-db-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             market-hunter-db-
       - name: Install dependencies
