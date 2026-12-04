@@ -1,4 +1,4 @@
-name: Kraken Futures Collector and Research
+name: Kraken Futures Collector and Daily Pattern Research
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  collect:
+  collect-and-research:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -31,29 +31,28 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
       R2_BUCKET: ${{ secrets.CLOUDFLARE_R2_BUCKET }}
+      R2_OBJECT_KEY: market_hunter.sqlite3
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Prepare database directory
+        run: mkdir -p data
+
       - name: Restore SQLite from Cloudflare R2
         if: env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != ''
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-        run: |
-          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          if aws s3api head-object --bucket "$R2_BUCKET" --key market_hunter.sqlite3 --endpoint-url "$endpoint" >/dev/null 2>&1; then
-            echo "Restoring persistent SQLite database from Cloudflare R2"
-            aws s3 cp "s3://$R2_BUCKET/market_hunter.sqlite3" data/market_hunter.sqlite3 --endpoint-url "$endpoint" --only-show-errors
-          else
-            echo "No previous R2 database found; the first successful run will create it."
-          fi
+        run: python -m storage.r2_sync pull
+
       - name: Restore latest SQLite artifact
         run: |
           mkdir -p data
@@ -65,9 +64,10 @@ jobs:
               echo "Restoring database from workflow run $latest_run"
               gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name market-hunter-db --dir data
             else
-              echo "No prior database artifact; starting a fresh SQLite database."
+              echo "No prior database snapshot; starting a fresh SQLite database."
             fi
           fi
+
       - name: Restore legacy cache if no artifact exists
         if: hashFiles('data/market_hunter.sqlite3') == ''
         uses: actions/cache/restore@v4
@@ -76,34 +76,37 @@ jobs:
           key: market-hunter-db-migration
           restore-keys: |
             market-hunter-db-
-      - name: Install dependencies
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
       - name: Compile Python sources
         run: python -m compileall -q .
+
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+
       - name: Run bounded collector session
         run: python main.py --session-seconds 270
-      - name: Analyze market history
+
+      - name: Analyze market history and create forward labels
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
         run: python -m analysis.analyzer
+
+      - name: Discover and validate pre-pump and pre-dump patterns
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
+        run: python -m analysis.pattern_miner
+
       - name: Evaluate baseline backtest
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
         run: python -m analysis.backtester
-      - name: Build current Hunter watchlist
+
+      - name: Build current Hunter watchlist from latest research
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
         run: python -m analysis.hunter
-      - name: Save SQLite database to Cloudflare R2
+
+      - name: Save updated SQLite database to Cloudflare R2
         if: always() && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && hashFiles('data/market_hunter.sqlite3') != ''
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-        run: |
-          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          echo "Saving persistent SQLite database to Cloudflare R2"
-          aws s3 cp data/market_hunter.sqlite3 "s3://$R2_BUCKET/market_hunter.sqlite3" --endpoint-url "$endpoint" --only-show-errors
-      - name: Upload updated SQLite database
+        run: python -m storage.r2_sync push
+
+      - name: Upload rolling GitHub backup
         if: always() && hashFiles('data/market_hunter.sqlite3') != ''
         uses: actions/upload-artifact@v4
         with:
@@ -111,6 +114,7 @@ jobs:
           path: data/market_hunter.sqlite3
           retention-days: 7
           if-no-files-found: error
+
       - name: Remove older database artifacts
         if: always()
         run: |
@@ -118,11 +122,25 @@ jobs:
           for artifact_id in $old_ids; do
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" >/dev/null
           done
-      - name: Database summary
+
+      - name: Database and discovery summary
         if: always()
         run: |
           if [ -f data/market_hunter.sqlite3 ]; then
-            python -c 'import sqlite3; d=sqlite3.connect("data/market_hunter.sqlite3"); names=("instruments","ticker_snapshots","candles","analysis_features","forward_labels","orderbook_snapshots","trades","collection_errors"); [print(t, d.execute("SELECT COUNT(*) FROM " + t).fetchone()[0]) for t in names if d.execute("SELECT 1 FROM sqlite_master WHERE type=? AND name=?", ("table", t)).fetchone()]; d.close()'
+            python - <<'PY'
+            import sqlite3
+            db = sqlite3.connect("data/market_hunter.sqlite3")
+            names = ("instruments", "ticker_snapshots", "candles", "analysis_features",
+                     "forward_labels", "pattern_runs", "pattern_discoveries",
+                     "orderbook_snapshots", "trades", "collection_errors")
+            for table in names:
+                exists = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+                ).fetchone()
+                if exists:
+                    print(f"{table}: {db.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0]}")
+            db.close()
+            PY
           else
             echo "No database file was created."
           fi
