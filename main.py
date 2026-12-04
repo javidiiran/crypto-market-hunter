@@ -140,6 +140,9 @@ def main() -> int:
             if args.session_seconds and time.monotonic() - session_started >= args.session_seconds:
                 break
             remaining = max(0.0, CYCLE_SECONDS - (time.monotonic() - cycle_started))
+            if args.session_seconds:
+                session_remaining = max(0.0, args.session_seconds - (time.monotonic() - session_started))
+                remaining = min(remaining, session_remaining)
             deadline = time.monotonic() + remaining
             while not _STOP and time.monotonic() < deadline:
                 time.sleep(min(1.0, deadline - time.monotonic()))
