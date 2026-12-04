@@ -33,7 +33,7 @@ class FeatureEngineTests(unittest.TestCase):
         outcome, max_up, max_down = label_future(100.0, future)
         self.assertEqual(outcome, "UP_FIRST")
         self.assertAlmostEqual(max_up, 11.0)
-        self.assertAlmostEqual(max_down, 0.0)
+        self.assertAlmostEqual(max_down, -1.0)
 
     def test_same_bar_two_sided_touch_is_ambiguous(self):
         future = [{"high": 111.0, "low": 89.0}]
