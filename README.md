@@ -2,26 +2,52 @@
 
 Independent Kraken Futures market-data collection and research project.
 
-## Current stage: Phase 1 — Data Collector
+## Project scope
 
-This repository collects public market data only. It does **not** create trading signals, forecasts, or place orders.
+The project is divided into four independent stages:
 
-### What is collected
+1. **Data Collector** — capture public market data from all active Kraken Futures contracts.
+2. **Market Analyzer** — calculate market-state features and label later price outcomes.
+3. **Backtester** — evaluate transparent baseline rules against the stored history.
+4. **Market Hunter** — rank current watchlist candidates for further research.
+
+The current implementation includes all four stages as a research pipeline. It does **not** place orders, send trading instructions, or claim that heuristic scores are probabilities.
+
+## Data Collector
+
+Collected data:
 - Active Kraken Futures contracts, instrument metadata, and ticker snapshots.
 - Trade-price OHLC candles at 1m, 5m, 15m, and 1h resolutions.
 - Periodic order-book snapshots.
-- Recent public trade history.
+- Recent public trade-history samples.
 - Open interest and funding fields when supplied by tickers.
-- Raw API responses and collection errors for later auditing.
+- Raw API responses and collection errors for auditing.
 
 All timestamps are stored in UTC. SQLite uses WAL mode and idempotent keys to avoid duplicate candles and trades.
 
 ### Collection cadence and coverage
-GitHub Actions starts a bounded collection session every five minutes. Each session runs for about 4 minutes and 30 seconds, with a 120-second cycle target and a rotating symbol queue. A rotating batch is intentional: requesting every timeframe, order book, and trade history for every contract every two minutes can overload public endpoints and cause rate limiting. The queue gradually covers the full active contract universe.
 
-GitHub-hosted runners are ephemeral. The workflow restores the latest SQLite snapshot from a rolling GitHub Actions artifact, uploads the updated database, and deletes older snapshots. The artifact is retained for seven days, so the five-minute collector schedule refreshes it regularly. This is a practical starter persistence layer, **not a permanent database archive**; for long-term production research, move SQLite to durable object storage or a managed database.
+GitHub Actions starts a bounded collection session every five minutes. Each session has a 120-second cycle target and runs for about 4 minutes and 30 seconds. A rotating batch is intentional: requesting every timeframe, order book, and trade history for every contract every two minutes can overload public endpoints and cause rate limiting. All active contracts are included in the rotation, but each symbol's detailed data is sampled in turn rather than fetched simultaneously.
+
+GitHub-hosted runners are ephemeral. The workflow restores the latest SQLite snapshot from a rolling GitHub Actions artifact, uploads the updated database, and deletes older snapshots. The artifact is retained for seven days and refreshed by the scheduled collector. This is a practical starter persistence layer, **not a permanent database archive**; for long-term production research, move SQLite to durable object storage or a managed database.
+
+## Research pipeline
+
+The analyzer uses 5-minute candles to calculate:
+- Returns over 5m, 15m, 30m, and 1h.
+- Volume ratio and volume z-score.
+- RSI(14), ATR(14), ATR percentage.
+- EMA(12/26), MACD histogram.
+- Bollinger width, candle range, and body percentage.
+
+Forward labels are created only after the future window exists. For each candle, the analyzer checks whether price first reaches +10% or -10% within 10h and 20h. If both barriers are touched in the same candle, the outcome is marked ambiguous rather than guessing which happened first.
+
+The baseline backtester evaluates an explicit exploratory condition: 1h absolute move between 1% and 3%, 20-bar volume ratio at least 1.5, and MACD histogram aligned with direction. It reports resolved sample count and hit rate; overlapping observations are not independent and results are not a guarantee of future performance.
+
+Market Hunter creates a heuristic watchlist using early momentum, abnormal volume, MACD alignment, RSI context, and ATR. Scores are ranking points, **not probabilities or confirmed signals**.
 
 ### Run locally
+
 Requires Python 3.11+.
 
 \`\`\`bash
@@ -35,23 +61,37 @@ Continuous local collection:
 python main.py
 \`\`\`
 
+Run the research pipeline after enough history has accumulated:
+
+\`\`\`bash
+python -m analysis.analyzer
+python -m analysis.backtester
+python -m analysis.hunter
+\`\`\`
+
 Optional tuning is documented in \`config.py\`. Public endpoints require no API keys.
 
-### GitHub Actions
-- Scheduled workflow: every five minutes (GitHub may delay scheduled starts).
-- Manual run: Actions → Kraken Futures Collector → Run workflow.
-- The job is bounded and exits cleanly.
+## GitHub Actions
+
+- Collector schedule: every five minutes (GitHub may delay scheduled starts).
+- Daily research schedule: 00:07 UTC.
+- Manual run: Actions → Kraken Futures Collector and Research → Run workflow.
+- Python compilation and deterministic unit tests run before collection.
+- Each job is bounded and exits cleanly; it does not pretend a hosted runner can run forever.
 - The latest SQLite artifact is restored and replaced automatically; only the newest snapshot is retained.
 
-### Database
+## Database
+
 Default path: \`data/market_hunter.sqlite3\`.
 
-Tables: \`instruments\`, \`ticker_snapshots\`, \`candles\`, \`orderbook_snapshots\`, \`trades\`, \`raw_events\`, \`collection_errors\`, and \`collector_state\`.
+Tables include \`instruments\`, \`ticker_snapshots\`, \`candles\`, \`orderbook_snapshots\`, \`trades\`, \`raw_events\`, \`collection_errors\`, \`collector_state\`, \`analysis_features\`, \`forward_labels\`, \`backtest_runs\`, and \`hunter_candidates\`.
 
-### Safety and scope
+## Safety and scope
+
 Research/data infrastructure only. No private API credentials, trading permissions, or order-placement code. Never commit secrets to this public repository.
 
-### API references
+## API references
+
 - [Kraken Futures tickers](https://docs.kraken.com/api/docs/futures-api/trading/get-tickers/)
 - [Kraken Futures order book](https://docs.kraken.com/api/docs/futures-api/trading/get-orderbook)
 - [Kraken Futures public trade history](https://docs.kraken.com/api/docs/futures-api/trading/get-history)
