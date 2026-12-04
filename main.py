@@ -130,6 +130,8 @@ def main() -> int:
     try:
         session_started = time.monotonic()
         while not _STOP:
+            if args.session_seconds and time.monotonic() - session_started >= args.session_seconds:
+                break
             cycle_started = time.monotonic()
             try:
                 collector.run_cycle()
