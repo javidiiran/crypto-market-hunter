@@ -122,11 +122,20 @@ class Database:
 
     def save_candles(self, symbol: str, timeframe: str, candles: list[dict]) -> int:
         now = utc_now()
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        interval_ms = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}.get(timeframe)
+        if interval_ms is None:
+            raise ValueError(f"Unsupported candle timeframe: {timeframe}")
         rows = []
         for c in candles:
             try:
                 stamp = int(c.get("time"))
+                if stamp < 1_000_000_000_000:
+                    stamp *= 1000
             except (TypeError, ValueError):
+                continue
+            # Exclude the currently forming candle; downstream analysis uses closed bars only.
+            if stamp + interval_ms > now_ms:
                 continue
             rows.append((symbol, timeframe, stamp, _float(c.get("open")),
                 _float(c.get("high")), _float(c.get("low")), _float(c.get("close")),
