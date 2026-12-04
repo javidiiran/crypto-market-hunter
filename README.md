@@ -19,7 +19,7 @@ All timestamps are stored in UTC. SQLite uses WAL mode and idempotent keys to av
 ### Collection cadence and coverage
 GitHub Actions starts a bounded collection session every five minutes. Each session runs for about 4 minutes and 30 seconds, with a 120-second cycle target and a rotating symbol queue. A rotating batch is intentional: requesting every timeframe, order book, and trade history for every contract every two minutes can overload public endpoints and cause rate limiting. The queue gradually covers the full active contract universe.
 
-GitHub-hosted runners are ephemeral. The workflow restores and saves SQLite using GitHub Actions cache. Cache is a practical starter persistence layer, **not a guaranteed database service or permanent archive**. For production-grade long-term research, move SQLite to durable object storage or a managed database.
+GitHub-hosted runners are ephemeral. The workflow restores the latest SQLite snapshot from a rolling GitHub Actions artifact, uploads the updated database, and deletes older snapshots. The artifact is retained for seven days, so the five-minute collector schedule refreshes it regularly. This is a practical starter persistence layer, **not a permanent database archive**; for long-term production research, move SQLite to durable object storage or a managed database.
 
 ### Run locally
 Requires Python 3.11+.
@@ -41,7 +41,7 @@ Optional tuning is documented in \`config.py\`. Public endpoints require no API 
 - Scheduled workflow: every five minutes (GitHub may delay scheduled starts).
 - Manual run: Actions → Kraken Futures Collector → Run workflow.
 - The job is bounded and exits cleanly.
-- SQLite cache is restored/saved automatically.
+- The latest SQLite artifact is restored and replaced automatically; only the newest snapshot is retained.
 
 ### Database
 Default path: \`data/market_hunter.sqlite3\`.
