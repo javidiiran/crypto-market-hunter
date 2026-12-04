@@ -46,16 +46,32 @@ def _quantile(values: list[float], q: float) -> float:
     return ordered[index]
 
 
+def _deoverlap_by_symbol(rows: list[dict], horizon: int) -> list[dict]:
+    """Keep at most one labelled sample per symbol per forward-label horizon."""
+    gap_ms = horizon * 60 * 60 * 1000
+    kept = []
+    last_by_symbol = {}
+    for row in sorted(rows, key=lambda x: (x["symbol"], x["stamp"])):
+        previous = last_by_symbol.get(row["symbol"])
+        if previous is None or row["stamp"] - previous >= gap_ms:
+            kept.append(row)
+            last_by_symbol[row["symbol"]] = row["stamp"]
+    return sorted(kept, key=lambda x: x["stamp"])
+
+
 def _discover_one(rows: list[dict], horizon: int, direction: str) -> list[dict]:
     # Split by timestamp, not row, so symbols from the same market moment cannot
-    # leak across train/validation/test.
+    # leak across train/validation/test. Purge one full label horizon at each
+    # boundary because a training label must not look into validation/test.
+    rows = _deoverlap_by_symbol(rows, horizon)
     stamps = sorted({r["stamp"] for r in rows})
     if len(stamps) < 30:
         return []
     train_cut = stamps[int(len(stamps) * 0.60) - 1]
     validation_cut = stamps[int(len(stamps) * 0.80) - 1]
-    train = [r for r in rows if r["stamp"] <= train_cut]
-    validation = [r for r in rows if train_cut < r["stamp"] <= validation_cut]
+    embargo_ms = horizon * 60 * 60 * 1000
+    train = [r for r in rows if r["stamp"] <= train_cut - embargo_ms]
+    validation = [r for r in rows if train_cut < r["stamp"] <= validation_cut - embargo_ms]
     test = [r for r in rows if r["stamp"] > validation_cut]
     if min(len(train), len(validation), len(test)) < 30:
         return []
@@ -193,8 +209,8 @@ def run_pattern_mining() -> dict:
             "sample_counts": sample_counts,
             "patterns_found": len(all_patterns),
             "patterns": all_patterns,
-            "method": "60/20/20 chronological train/validation/test; thresholds learned on train; rules selected on validation; newest holdout metrics reported separately.",
-            "warning": "Exploratory candidate patterns only. Test precision is historical, not a future probability or guarantee. Overlapping forward windows and cross-symbol market dependence can inflate apparent sample size.",
+            "method": "60/20/20 chronological train/validation/test; one sample per symbol per horizon; one-horizon embargo at split boundaries; thresholds learned on train; rules selected on validation; newest holdout metrics reported separately.",
+            "warning": "Exploratory candidate patterns only. Test precision is historical, not a future probability or guarantee. Cross-symbol market dependence remains possible, but same-symbol overlapping forward windows are reduced by horizon-based sampling and split-boundary embargoes.",
         }
         cur = db.execute("""
             INSERT INTO pattern_runs(discovered_at,samples_10h,samples_20h,patterns_found,report_json)
