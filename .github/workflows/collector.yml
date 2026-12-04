@@ -1,11 +1,10 @@
-name: Kraken Futures Collector
+name: Kraken Futures Collector and Research
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: "*/5 * * * *"
+    - cron: "0 0 * * *"
 
 permissions:
   contents: read
@@ -17,7 +16,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     env:
       DB_PATH: data/market_hunter.sqlite3
       CYCLE_SECONDS: "120"
@@ -44,8 +43,19 @@ jobs:
             market-hunter-db-
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Compile Python sources
+        run: python -m compileall -q .
       - name: Run bounded collector session
         run: python main.py --session-seconds 270
+      - name: Analyze market history
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 0 * * *'
+        run: python -m analysis.analyzer
+      - name: Evaluate baseline backtest
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 0 * * *'
+        run: python -m analysis.backtester
+      - name: Build current Hunter watchlist
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 0 * * *'
+        run: python -m analysis.hunter
       - name: Database summary
         if: always()
         run: |
@@ -53,8 +63,8 @@ jobs:
             python - <<'PY'
             import sqlite3
             db = sqlite3.connect("data/market_hunter.sqlite3")
-            for table in ("instruments", "ticker_snapshots", "candles",
-                          "orderbook_snapshots", "trades", "collection_errors"):
+            for table in ("instruments", "ticker_snapshots", "candles", "analysis_features",
+                          "forward_labels", "orderbook_snapshots", "trades", "collection_errors"):
                 try:
                     count = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
                     print(f"{table}: {count}")
