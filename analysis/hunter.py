@@ -1,4 +1,4 @@
-"""Current watchlist ranking from recent market conditions; no trade execution."""
+"""Current watchlist ranking using fresh features and validated mined patterns."""
 from __future__ import annotations
 
 import json
@@ -8,14 +8,26 @@ from datetime import datetime, timezone
 from config import DB_PATH
 
 
-def _score(features: dict) -> tuple[float,str,list[str]]:
+def _matches(features: dict, conditions: list[dict]) -> bool:
+    for condition in conditions:
+        value = features.get(condition["feature"])
+        if value is None:
+            return False
+        if condition["op"] == ">=" and float(value) < float(condition["threshold"]):
+            return False
+        if condition["op"] == "<=" and float(value) > float(condition["threshold"]):
+            return False
+    return True
+
+
+def _score(features: dict, patterns: list[dict] | None = None) -> tuple[float, str, list[str], list[dict]]:
     move = features.get("return_1h_pct")
     volume = features.get("volume_ratio_20")
     macd = features.get("macd_histogram")
     rsi = features.get("rsi_14")
     atr_pct = features.get("atr_pct")
     if move is None or volume is None or macd is None:
-        return 0.0, "NEUTRAL", []
+        return 0.0, "NEUTRAL", [], []
     direction = "UP" if move >= 0 else "DOWN"
     score = 0.0
     reasons = []
@@ -41,7 +53,28 @@ def _score(features: dict) -> tuple[float,str,list[str]]:
     if atr_pct is not None and atr_pct > 0:
         score += min(15.0, atr_pct * 3.0)
         reasons.append("measurable_volatility")
-    return min(100.0, round(score,2)), direction, reasons
+
+    matched = []
+    for pattern in patterns or []:
+        if pattern["direction"] != direction:
+            continue
+        if pattern.get("test_lift") is None or pattern["test_lift"] < 1.0:
+            continue
+        if pattern.get("test_support", 0) < 8:
+            continue
+        if _matches(features, pattern["conditions"]):
+            matched.append({
+                "horizon_hours": pattern["horizon_hours"],
+                "direction": direction,
+                "test_support": pattern["test_support"],
+                "test_precision": pattern.get("test_precision"),
+                "test_lift": pattern.get("test_lift"),
+            })
+    if matched:
+        score += min(25.0, 12.5 * len(matched))
+        reasons.extend(f"validated_pre_{'pump' if direction == 'UP' else 'dump'}_pattern_{p['horizon_hours']}h"
+                       for p in matched)
+    return min(100.0, round(score, 2)), direction, reasons, matched
 
 
 def run_hunter(limit: int = 25) -> dict:
@@ -56,17 +89,40 @@ def run_hunter(limit: int = 25) -> dict:
               ON x.symbol=f.symbol AND x.stamp=f.candle_time_ms
             WHERE f.timeframe='5m'
         """).fetchall()
+
+        patterns = []
+        try:
+            latest_run = db.execute("SELECT MAX(id) FROM pattern_runs").fetchone()[0]
+            if latest_run is not None:
+                rows = db.execute("""
+                    SELECT horizon_hours,direction,conditions_json,test_support,
+                           test_precision,test_lift
+                    FROM pattern_discoveries WHERE run_id=?
+                """, (latest_run,)).fetchall()
+                patterns = [{
+                    "horizon_hours": int(p["horizon_hours"]),
+                    "direction": p["direction"],
+                    "conditions": json.loads(p["conditions_json"]),
+                    "test_support": int(p["test_support"]),
+                    "test_precision": p["test_precision"],
+                    "test_lift": p["test_lift"],
+                } for p in rows]
+        except sqlite3.OperationalError:
+            # First-ever run may not have completed pattern mining yet.
+            patterns = []
+
         captured = datetime.now(timezone.utc).isoformat()
         candidates = []
         for row in latest:
             features = json.loads(row["features_json"])
-            score, direction, reasons = _score(features)
+            score, direction, reasons, matched = _score(features, patterns)
             if score < 35:
                 continue
-            item = {"symbol":row["symbol"],"direction":direction,"score":score,
-                    "reasons":reasons,"features":features,"candle_time_ms":row["candle_time_ms"]}
+            item = {"symbol": row["symbol"], "direction": direction, "score": score,
+                    "reasons": reasons, "matched_patterns": matched,
+                    "features": features, "candle_time_ms": row["candle_time_ms"]}
             candidates.append(item)
-        candidates.sort(key=lambda x:x["score"], reverse=True)
+        candidates.sort(key=lambda x: x["score"], reverse=True)
         candidates = candidates[:limit]
         db.execute("""
             CREATE TABLE IF NOT EXISTS hunter_candidates(
@@ -80,12 +136,16 @@ def run_hunter(limit: int = 25) -> dict:
             INSERT INTO hunter_candidates(
                 captured_at,symbol,direction,score,reasons_json,features_json,candle_time_ms
             ) VALUES(?,?,?,?,?,?,?)
-        """, [(captured,x["symbol"],x["direction"],x["score"],
-               json.dumps(x["reasons"]),json.dumps(x["features"]),x["candle_time_ms"])
+        """, [(captured, x["symbol"], x["direction"], x["score"],
+               json.dumps(x["reasons"]), json.dumps(x["features"]), x["candle_time_ms"])
               for x in candidates])
         db.commit()
-        return {"captured_at":captured,"candidates":candidates,
-                "note":"Heuristic watchlist ranking only; not a probability, signal, or trading instruction."}
+        return {
+            "captured_at": captured,
+            "patterns_available": len(patterns),
+            "candidates": candidates,
+            "note": "Heuristic watchlist ranking enhanced by chronologically validated pattern matches; scores are not probabilities or trading instructions.",
+        }
     finally:
         db.close()
 
