@@ -10,7 +10,6 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from itertools import combinations
-from statistics import quantiles
 
 from config import DB_PATH
 
