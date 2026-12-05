@@ -1,0 +1,57 @@
+{
+  "generated_at_utc": "2026-12-05T11:49:08.406482+00:00",
+  "candidate_rows_in_archive": 87,
+  "candidate_horizon_evaluations": 0,
+  "new_or_refreshed_evaluations": 0,
+  "summaries": [
+    {
+      "horizon_hours": 10,
+      "direction": "UP",
+      "total": 0,
+      "resolved": 0,
+      "correct": 0,
+      "wrong": 0,
+      "no_target": 0,
+      "ambiguous": 0,
+      "hit_rate_resolved": null,
+      "score_bands": []
+    },
+    {
+      "horizon_hours": 10,
+      "direction": "DOWN",
+      "total": 0,
+      "resolved": 0,
+      "correct": 0,
+      "wrong": 0,
+      "no_target": 0,
+      "ambiguous": 0,
+      "hit_rate_resolved": null,
+      "score_bands": []
+    },
+    {
+      "horizon_hours": 20,
+      "direction": "UP",
+      "total": 0,
+      "resolved": 0,
+      "correct": 0,
+      "wrong": 0,
+      "no_target": 0,
+      "ambiguous": 0,
+      "hit_rate_resolved": null,
+      "score_bands": []
+    },
+    {
+      "horizon_hours": 20,
+      "direction": "DOWN",
+      "total": 0,
+      "resolved": 0,
+      "correct": 0,
+      "wrong": 0,
+      "no_target": 0,
+      "ambiguous": 0,
+      "hit_rate_resolved": null,
+      "score_bands": []
+    }
+  ],
+  "policy": "Research-only evaluation. All historical candidate rows are rechecked when their 10h/20h labels mature. Overlapping signals may be correlated. NO_TARGET and AMBIGUOUS are not counted as wins or losses. No live Hunter rules are changed."
+}
