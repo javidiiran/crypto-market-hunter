@@ -165,6 +165,10 @@ jobs:
         if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *')
         run: python -m learning.strategy_versioner
 
+      - name: Consolidate all historical research into the daily master summary
+        if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *')
+        run: python -m research.daily_master
+
       - name: Send new Hunter candidates to Telegram
         if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
         run: python -m notifications.telegram --send-candidates
