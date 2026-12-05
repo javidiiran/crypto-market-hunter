@@ -27,6 +27,8 @@ class TelegramNotificationTests(unittest.TestCase):
     @patch("notifications.telegram.requests.post")
     def test_send_message_uses_chat_and_html(self, post):
         class Response:
+            ok = True
+            status_code = 200
             def raise_for_status(self):
                 pass
             def json(self):
