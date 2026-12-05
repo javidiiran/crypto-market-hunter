@@ -1,4 +1,5 @@
 name: Kraken Futures Collector and Scheduled Research
+# Scheduled research also publishes selected, analysis-ready market-data partitions.
 
 on:
   push:
