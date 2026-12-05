@@ -8,7 +8,6 @@ trade IDs or full order-book payloads.
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -248,6 +247,24 @@ def export_trade_flow(db: sqlite3.Connection) -> list[dict]:
     return [part for day, rows in sorted(partitions.items()) for part in write_partition("trade_flow_5m", day, rows)]
 
 
+def export_collection_errors(db: sqlite3.Connection) -> list[dict]:
+    partitions: dict[str, list[dict]] = defaultdict(list)
+    if not table_exists(db, "collection_errors"):
+        return []
+    for r in db.execute("SELECT endpoint, symbol, occurred_at, error FROM collection_errors ORDER BY occurred_at"):
+        day = utc_date(r["occurred_at"])
+        if not day:
+            continue
+        error_text = str(r["error"] or "").strip()
+        error_type = error_text.split(":", 1)[0][:120] if error_text else "UnknownError"
+        partitions[day].append({
+            "endpoint": r["endpoint"],
+            "symbol": r["symbol"],
+            "occurred_at_utc": r["occurred_at"],
+            "error_type": error_type,
+        })
+    return [part for day, rows in sorted(partitions.items()) for part in write_partition("collection_errors", day, rows)]
+
 def main() -> None:
     if not DB_PATH.exists() or DB_PATH.stat().st_size == 0:
         raise SystemExit(f"Market Hunter database is missing or empty: {DB_PATH}")
@@ -262,6 +279,7 @@ def main() -> None:
             "ticker_hourly": export_tickers(db),
             "orderbook_hourly": export_orderbooks(db),
             "trade_flow_5m": export_trade_flow(db),
+            "collection_errors": export_collection_errors(db),
         }
         manifest = {
             "schema_version": 1,
