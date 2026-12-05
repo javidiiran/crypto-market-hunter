@@ -15,6 +15,18 @@ from config import DB_PATH
 OBJECT_KEY = os.getenv("R2_OBJECT_KEY", "market_hunter.sqlite3")
 
 
+def _validate_sqlite(path: Path) -> None:
+    if not path.exists() or path.stat().st_size <= 0:
+        raise RuntimeError("R2 SQLite database is missing or empty.")
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=60)
+    try:
+        result = conn.execute("PRAGMA quick_check").fetchone()
+        if not result or result[0] != "ok":
+            raise RuntimeError(f"R2 SQLite database failed quick_check: {result}")
+    finally:
+        conn.close()
+
+
 def _client():
     account = os.getenv("R2_ACCOUNT_ID", "").strip()
     access = os.getenv("R2_ACCESS_KEY_ID", "").strip()
@@ -54,6 +66,7 @@ def pull() -> bool:
     temporary = DB_PATH.with_name(DB_PATH.name + ".download")
     try:
         client.download_file(bucket, OBJECT_KEY, str(temporary))
+        _validate_sqlite(temporary)
         os.replace(temporary, DB_PATH)
     finally:
         if temporary.exists():
@@ -72,6 +85,9 @@ def push() -> None:
         result = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         if result and int(result[0]) != 0:
             raise RuntimeError(f"SQLite WAL checkpoint was busy: {result}")
+        check = conn.execute("PRAGMA quick_check").fetchone()
+        if not check or check[0] != "ok":
+            raise RuntimeError(f"Local SQLite database failed quick_check: {check}")
     finally:
         conn.close()
     client = _client()
