@@ -29,7 +29,7 @@ The baseline backtester evaluates an exploratory condition using 1h movement, ab
 
 The database is stored as a private file named `market_hunter.sqlite3` in the connected user's Google Drive root. The integration uses Google OAuth refresh-token authentication and the narrow `drive.file` scope. It creates the file on the first successful upload and updates that same file on later runs.
 
-Create a Google Cloud project, enable the Google Drive API, configure an OAuth consent screen, and create an OAuth 2.0 **Desktop app** client. Authorize the client for the Google account that owns the Drive. Add these repository Actions secrets:
+Create a Google Cloud project, enable the Google Drive API, configure Google Auth Platform, and create an OAuth 2.0 client. The Google OAuth Playground requires a **Web application** client with this exact authorized redirect URI: \`https://developers.google.com/oauthplayground\`. In OAuth Playground settings, select **Use your own OAuth credentials**, enter that client ID and secret, and request only \`https://www.googleapis.com/auth/drive.file\`. Authorize the account that owns the Drive and exchange the code for tokens. Add the client ID, client secret, and refresh token as repository Actions secrets:
 
 - `GOOGLE_DRIVE_CLIENT_ID`
 - `GOOGLE_DRIVE_CLIENT_SECRET`
