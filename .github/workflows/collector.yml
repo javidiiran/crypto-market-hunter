@@ -136,7 +136,7 @@ jobs:
         run: python -m storage.drive_sync push
 
       - name: Save raw-only SQLite archive to Cloudflare R2 fallback
-        if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *') && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != ''
+        if: always() && steps.post_collection_validation.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *') && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != ''
         run: python -m storage.r2_sync push
 
       # Research is deliberately downstream of a successful raw Drive sync.
