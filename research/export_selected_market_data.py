@@ -68,21 +68,19 @@ def write_partition(kind: str, day: str, rows: list[dict]) -> list[dict]:
     folder.mkdir(parents=True, exist_ok=True)
     chunks: list[list[dict]] = []
     current: list[dict] = []
+    current_bytes = 256 + len(kind.encode("utf-8")) + len(day.encode("utf-8"))
     for row in rows:
-        candidate = current + [row]
-        test_payload = {
-            "schema_version": 1, "dataset": kind, "date_utc": day,
-            "part": 0, "parts_for_day": 1, "row_count": len(candidate),
-            "rows": candidate,
-        }
-        test_size = len((json.dumps(test_payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\\n").encode("utf-8"))
-        if test_size > MAX_FILE_BYTES and current:
+        row_bytes = len(json.dumps(row, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+        added = row_bytes + (1 if current else 0)
+        if current and current_bytes + added > MAX_FILE_BYTES:
             chunks.append(current)
             current = [row]
-        elif test_size > MAX_FILE_BYTES:
+            current_bytes = 256 + len(kind.encode("utf-8")) + len(day.encode("utf-8")) + row_bytes
+        elif current_bytes + added > MAX_FILE_BYTES:
             raise RuntimeError(f"Single export row exceeds {MAX_FILE_BYTES} bytes in {kind}/{day}")
         else:
-            current = candidate
+            current.append(row)
+            current_bytes += added
     if current or not chunks:
         chunks.append(current)
     outputs = []
