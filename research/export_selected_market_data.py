@@ -114,6 +114,28 @@ def export_candles(db: sqlite3.Connection) -> list[dict]:
     return [part for day, rows in sorted(partitions.items()) for part in write_partition("candles", day, rows)]
 
 
+def export_candle_gaps(db: sqlite3.Connection) -> list[dict]:
+    intervals = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000}
+    if not table_exists(db, "candles"):
+        return []
+    partitions: dict[str, list[dict]] = defaultdict(list)
+    current_key = None
+    previous_ms = None
+    for r in db.execute("SELECT symbol,timeframe,candle_time_ms FROM candles ORDER BY symbol,timeframe,candle_time_ms"):
+        key = (r["symbol"], r["timeframe"])
+        stamp = int(r["candle_time_ms"])
+        interval = intervals.get(r["timeframe"])
+        if key == current_key and previous_ms is not None and interval and stamp - previous_ms > interval:
+            missing = max(0, (stamp - previous_ms) // interval - 1)
+            day = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc).date().isoformat()
+            partitions[day].append({
+                "symbol": key[0], "timeframe": key[1],
+                "previous_candle_time_ms": previous_ms, "next_candle_time_ms": stamp,
+                "gap_intervals": int(missing),
+            })
+        current_key, previous_ms = key, stamp
+    return [part for day, rows in sorted(partitions.items()) for part in write_partition("candle_gaps", day, rows)]
+
 def export_tickers(db: sqlite3.Connection) -> list[dict]:
     groups: dict[tuple[str, str], list[sqlite3.Row]] = defaultdict(list)
     if not table_exists(db, "ticker_snapshots"):
@@ -276,6 +298,7 @@ def main() -> None:
             raise RuntimeError(f"Database quick_check failed: {check}")
         outputs = {
             "candles": export_candles(db),
+            "candle_gaps": export_candle_gaps(db),
             "ticker_hourly": export_tickers(db),
             "orderbook_hourly": export_orderbooks(db),
             "trade_flow_5m": export_trade_flow(db),
