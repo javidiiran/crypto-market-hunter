@@ -1,0 +1,55 @@
+{
+  "generated_at_utc": "2026-12-05T12:27:16.288793+00:00",
+  "github_run_id": "47518623423",
+  "github_run_number": "22",
+  "github_sha": "4f6626b630fee50a2ea99278b07f307c566c7275",
+  "database_path": "data/market_hunter.sqlite3",
+  "database_bytes": 542863360,
+  "table_counts": {
+    "analysis_features": 284360,
+    "backtest_runs": 11,
+    "candles": 1145499,
+    "collection_errors": 0,
+    "collector_state": 1,
+    "forward_labels": 515440,
+    "hunter_candidates": 162,
+    "hunter_signal_evaluations": 0,
+    "instruments": 213,
+    "orderbook_snapshots": 152,
+    "pattern_discoveries": 262,
+    "pattern_runs": 6,
+    "raw_events": 0,
+    "ticker_snapshots": 4009,
+    "trades": 13408
+  },
+  "latest_ticker_capture_utc": "2026-12-05T12:17:33.150Z",
+  "candles_by_timeframe": [
+    {
+      "timeframe": "15m",
+      "rows": 285714,
+      "latest_candle_time_ms": 1796472000000,
+      "symbols": 148
+    },
+    {
+      "timeframe": "1h",
+      "rows": 275127,
+      "latest_candle_time_ms": 1796468400000,
+      "symbols": 148
+    },
+    {
+      "timeframe": "1m",
+      "rows": 295266,
+      "latest_candle_time_ms": 1796472960000,
+      "symbols": 148
+    },
+    {
+      "timeframe": "5m",
+      "rows": 289392,
+      "latest_candle_time_ms": 1796472600000,
+      "symbols": 148
+    }
+  ],
+  "historical_hunter_learning": [],
+  "recent_collection_errors": [],
+  "data_policy": "Public continuity summary only: aggregate table counts and anonymized evaluation totals. Full market rows, symbol-level candidates, features, discovered rules and credentials remain in private storage."
+}

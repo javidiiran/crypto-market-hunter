@@ -1,43 +1,43 @@
 # Crypto Market Hunter — latest research snapshot
 
-- Generated (UTC): 2026-12-05T11:49:08.756403+00:00
-- GitHub run: 17 (ID 47515813661)
-- Code revision: 276f39a50a5a29b6aeb64c441542799e9956c33a
-- SQLite size: 361,308,160 bytes
-- Latest ticker capture: 2026-12-05T11:46:52.043Z
+- Generated (UTC): 2026-12-05T12:27:16.288793+00:00
+- GitHub run: 22 (ID 47518623423)
+- Code revision: 4f6626b630fee50a2ea99278b07f307c566c7275
+- SQLite size: 542,863,360 bytes
+- Latest ticker capture: 2026-12-05T12:17:33.150Z
 
 ## Database table counts
 
 | Table | Rows |
 |---|---:|
-| analysis_features | 190,040 |
-| backtest_runs | 5 |
-| candles | 764,861 |
+| analysis_features | 284,360 |
+| backtest_runs | 11 |
+| candles | 1,145,499 |
 | collection_errors | 0 |
 | collector_state | 1 |
-| forward_labels | 344,080 |
-| hunter_candidates | 87 |
+| forward_labels | 515,440 |
+| hunter_candidates | 162 |
 | hunter_signal_evaluations | 0 |
 | instruments | 213 |
-| orderbook_snapshots | 104 |
-| pattern_discoveries | 96 |
-| pattern_runs | 3 |
+| orderbook_snapshots | 152 |
+| pattern_discoveries | 262 |
+| pattern_runs | 6 |
 | raw_events | 0 |
-| ticker_snapshots | 2,743 |
-| trades | 8,993 |
+| ticker_snapshots | 4,009 |
+| trades | 13,408 |
 
 ## Candle coverage
 
 | Timeframe | Symbols | Rows | Latest candle (ms) |
 |---|---:|---:|---:|
-| 15m | 100 | 189,762 | 1796470200000 |
-| 1h | 100 | 182,346 | 1796464800000 |
-| 1m | 100 | 199,313 | 1796471160000 |
-| 5m | 100 | 193,440 | 1796470800000 |
+| 15m | 148 | 285,714 | 1796472000000 |
+| 1h | 148 | 275,127 | 1796468400000 |
+| 1m | 148 | 295,266 | 1796472960000 |
+| 5m | 148 | 289,392 | 1796472600000 |
 
 ## Historical Hunter candidate archive
 
-Total candidate records retained in the private database: 87.
+Total candidate records retained in the private database: 162.
 
 ## Historical Hunter signal evaluation
 
