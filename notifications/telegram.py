@@ -32,18 +32,26 @@ def _credentials() -> tuple[str, str]:
 
 def send_message(message: str) -> dict:
     token, chat_id = _credentials()
-    response = requests.post(
-        f"{API_BASE}/bot{token}/sendMessage",
-        json={
-            "chat_id": chat_id,
-            "text": message,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        },
-        timeout=TIMEOUT,
-    )
-    response.raise_for_status()
-    payload = response.json()
+    try:
+        response = requests.post(
+            f"{API_BASE}/bot{token}/sendMessage",
+            json={
+                "chat_id": chat_id,
+                "text": message,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
+            timeout=TIMEOUT,
+        )
+    except requests.RequestException:
+        # Request exceptions may include the URL, which contains the bot token.
+        raise RuntimeError("Telegram request failed; check network access and bot settings.") from None
+    if not response.ok:
+        raise RuntimeError(f"Telegram HTTP request failed with status {response.status_code}.")
+    try:
+        payload = response.json()
+    except ValueError:
+        raise RuntimeError("Telegram returned a non-JSON response.") from None
     if payload.get("ok") is not True:
         # Never include the request URL or credentials in an exception/log.
         raise RuntimeError("Telegram API rejected the message.")
