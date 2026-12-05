@@ -212,6 +212,8 @@ def _create_raw_only_snapshot() -> Path:
             target.execute(f'DROP TABLE "{safe_name}"')
 
         target.commit()
+        # Rebuild the file so deleted analytical pages cannot remain in the raw-only archive.
+        target.execute("VACUUM")
         check = target.execute("PRAGMA quick_check").fetchone()
         if not check or check[0] != "ok":
             raise RuntimeError(f"Raw-only Google Drive snapshot failed quick_check: {check}")
