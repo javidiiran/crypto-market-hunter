@@ -13,6 +13,7 @@ from pathlib import Path
 from config import DB_PATH
 
 REPORT = Path("research/learning_report.md")
+ARCHIVE = Path("research/archive")
 HORIZONS = (10, 20)
 
 
@@ -156,6 +157,11 @@ def evaluate_all() -> dict:
         }
 
         REPORT.parent.mkdir(parents=True, exist_ok=True)
+        ARCHIVE.mkdir(parents=True, exist_ok=True)
+        archive_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+        run_id = __import__("os").getenv("GITHUB_RUN_ID", "manual")
+        archive_md = ARCHIVE / f"learning_{archive_stamp}_run_{run_id}.md"
+        archive_json = ARCHIVE / f"learning_{archive_stamp}_run_{run_id}.json"
         lines = [
             "# Market Hunter — Historical signal learning report",
             "",
@@ -198,7 +204,11 @@ def evaluate_all() -> dict:
             "- This report does not automatically alter the live Hunter engine. Any proposed rule change must be a separate version, tested chronologically out-of-sample, and reviewed before activation.",
             "",
         ]
-        REPORT.write_text("\n".join(lines), encoding="utf-8")
+        rendered = "\n".join(lines)
+        REPORT.write_text(rendered, encoding="utf-8")
+        archive_md.write_text(rendered, encoding="utf-8")
+        archive_json.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"Archived immutable learning report: {archive_md} and {archive_json}")
         return report
     finally:
         db.close()
