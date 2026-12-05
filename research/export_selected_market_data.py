@@ -72,7 +72,6 @@ def write_partition(kind: str, day: str, rows: list[dict]) -> dict:
         "schema_version": 1,
         "dataset": kind,
         "date_utc": day,
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "row_count": len(rows),
         "rows": rows,
     }
