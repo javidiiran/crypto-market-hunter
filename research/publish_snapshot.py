@@ -1,0 +1,162 @@
+"""Publish a compact, read-only research snapshot for ChatGPT continuity.
+
+Only aggregate counts, latest timestamps, current Hunter candidates and recent
+collection errors are published. Raw market rows and credentials stay in SQLite
+and GitHub Secrets respectively.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from config import DB_PATH
+
+OUT = Path("research")
+JSON_PATH = OUT / "latest_snapshot.json"
+MD_PATH = OUT / "latest_report.md"
+
+
+def table_exists(db: sqlite3.Connection, name: str) -> bool:
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone() is not None
+
+
+def columns(db: sqlite3.Connection, name: str) -> set[str]:
+    return {row[1] for row in db.execute(f"PRAGMA table_info({name})")}
+
+
+def main() -> None:
+    if not DB_PATH.exists():
+        raise SystemExit(f"Database not found: {DB_PATH}")
+
+    db = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=30)
+    db.row_factory = sqlite3.Row
+    try:
+        names = {r[0] for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        counts = {}
+        for name in sorted(names):
+            if name.startswith("sqlite_"):
+                continue
+            counts[name] = int(db.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0])
+
+        latest_candles = []
+        if "candles" in names:
+            latest_candles = [dict(r) for r in db.execute("""
+                SELECT timeframe, COUNT(*) AS rows,
+                       MAX(candle_time_ms) AS latest_candle_time_ms,
+                       COUNT(DISTINCT symbol) AS symbols
+                FROM candles GROUP BY timeframe ORDER BY timeframe
+            """)]
+
+        latest_ticker = None
+        if "ticker_snapshots" in names:
+            cols = columns(db, "ticker_snapshots")
+            if "captured_at" in cols:
+                latest_ticker = db.execute(
+                    "SELECT MAX(captured_at) FROM ticker_snapshots"
+                ).fetchone()[0]
+
+        candidates = []
+        if "hunter_candidates" in names:
+            cols = columns(db, "hunter_candidates")
+            wanted = [c for c in (
+                "captured_at", "symbol", "direction", "score",
+                "reasons_json", "candle_time_ms"
+            ) if c in cols]
+            if wanted and "captured_at" in cols:
+                sql = "SELECT " + ",".join('"' + c + '"' for c in wanted)
+                sql += ' FROM hunter_candidates ORDER BY captured_at DESC LIMIT 20'
+                for row in db.execute(sql):
+                    item = dict(row)
+                    if item.get("reasons_json"):
+                        try:
+                            item["reasons"] = json.loads(item.pop("reasons_json"))
+                        except (TypeError, ValueError):
+                            item.pop("reasons_json", None)
+                    candidates.append(item)
+
+        errors = []
+        if "collection_errors" in names:
+            cols = columns(db, "collection_errors")
+            if {"endpoint", "symbol", "occurred_at", "error"}.issubset(cols):
+                errors = [dict(r) for r in db.execute("""
+                    SELECT endpoint, symbol, occurred_at, error
+                    FROM collection_errors ORDER BY id DESC LIMIT 10
+                """)]
+
+        snapshot = {
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "github_run_id": os.getenv("GITHUB_RUN_ID"),
+            "github_run_number": os.getenv("GITHUB_RUN_NUMBER"),
+            "github_sha": os.getenv("GITHUB_SHA"),
+            "database_path": str(DB_PATH),
+            "database_bytes": DB_PATH.stat().st_size,
+            "table_counts": counts,
+            "latest_ticker_capture_utc": latest_ticker,
+            "candles_by_timeframe": latest_candles,
+            "latest_hunter_candidates": candidates,
+            "recent_collection_errors": errors,
+            "data_policy": "Aggregates and compact research summaries only; no raw market history or secrets.",
+        }
+
+        OUT.mkdir(parents=True, exist_ok=True)
+        JSON_PATH.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        lines = [
+            "# Crypto Market Hunter — latest research snapshot",
+            "",
+            f"- Generated (UTC): {snapshot['generated_at_utc']}",
+            f"- GitHub run: {snapshot['github_run_number']} (ID {snapshot['github_run_id']})",
+            f"- Code revision: {snapshot['github_sha']}",
+            f"- SQLite size: {snapshot['database_bytes']:,} bytes",
+            f"- Latest ticker capture: {latest_ticker or 'not available'}",
+            "",
+            "## Database table counts",
+            "",
+            "| Table | Rows |",
+            "|---|---:|",
+        ]
+        lines.extend(f"| {name} | {count:,} |" for name, count in sorted(counts.items()))
+        lines += ["", "## Candle coverage", "", "| Timeframe | Symbols | Rows | Latest candle (ms) |",
+                  "|---|---:|---:|---:|"]
+        lines.extend(
+            f"| {r['timeframe']} | {r['symbols']} | {r['rows']:,} | {r['latest_candle_time_ms']} |"
+            for r in latest_candles
+        )
+        lines += ["", "## Latest Hunter candidates", ""]
+        if candidates:
+            lines += ["| Captured at | Symbol | Direction | Score | Reasons |",
+                      "|---|---|---|---:|---|"]
+            for c in candidates:
+                reasons = ", ".join(c.get("reasons", []))
+                lines.append(
+                    f"| {c.get('captured_at','')} | {c.get('symbol','')} | "
+                    f"{c.get('direction','')} | {c.get('score','')} | {reasons} |"
+                )
+        else:
+            lines.append("No Hunter candidates are recorded yet.")
+        lines += ["", "## Recent collection errors", ""]
+        if errors:
+            for e in errors:
+                lines.append(
+                    f"- {e.get('occurred_at')}: {e.get('endpoint')} / "
+                    f"{e.get('symbol') or 'all'} — {e.get('error')}"
+                )
+        else:
+            lines.append("No collection errors are recorded.")
+        lines += ["", "> This file is a compact continuity snapshot, not the source database. "
+                  "The cumulative SQLite database remains in Google Drive.", ""]
+        MD_PATH.write_text("\n".join(lines), encoding="utf-8")
+        print(f"Published research snapshot: {JSON_PATH} and {MD_PATH}")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()
