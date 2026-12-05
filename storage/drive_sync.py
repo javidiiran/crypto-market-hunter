@@ -170,78 +170,156 @@ def _checkpoint() -> None:
         conn.close()
 
 
+RAW_TABLES = {
+    "instruments",
+    "ticker_snapshots",
+    "candles",
+    "orderbook_snapshots",
+    "trades",
+    "raw_events",
+    "collection_errors",
+    "collector_state",
+}
+
+
+def _create_raw_only_snapshot() -> Path:
+    """Create a validated SQLite copy containing market-ingestion tables only."""
+    import tempfile
+
+    if not DB_PATH.exists() or DB_PATH.stat().st_size <= 0:
+        raise FileNotFoundError(f"SQLite database does not exist or is empty: {DB_PATH}")
+
+    fd, name = tempfile.mkstemp(
+        prefix="market_hunter_raw_", suffix=".sqlite3", dir=str(DB_PATH.parent)
+    )
+    os.close(fd)
+    raw_path = Path(name)
+    source = sqlite3.connect(str(DB_PATH), timeout=60)
+    target = sqlite3.connect(str(raw_path), timeout=60)
+    try:
+        source.backup(target)
+        existing = {
+            row[0] for row in target.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        missing = RAW_TABLES - existing
+        if missing:
+            raise RuntimeError(f"Cannot create raw archive; missing tables: {sorted(missing)}")
+
+        for table in sorted(existing - RAW_TABLES):
+            safe_name = table.replace('"', '""')
+            target.execute(f'DROP TABLE "{safe_name}"')
+
+        target.commit()
+        check = target.execute("PRAGMA quick_check").fetchone()
+        if not check or check[0] != "ok":
+            raise RuntimeError(f"Raw-only Google Drive snapshot failed quick_check: {check}")
+
+        remaining = {
+            row[0] for row in target.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        if remaining != RAW_TABLES:
+            raise RuntimeError(
+                f"Raw-only archive contains unexpected/missing tables: {sorted(remaining)}"
+            )
+    except Exception:
+        target.close()
+        source.close()
+        raw_path.unlink(missing_ok=True)
+        raise
+    finally:
+        try:
+            target.close()
+        except sqlite3.Error:
+            pass
+        try:
+            source.close()
+        except sqlite3.Error:
+            pass
+
+    return raw_path
+
+
 def push() -> None:
     _checkpoint()
-    token = _access_token()
-    remote = _find_database(token)
-    headers = _headers(token)
-    headers["Content-Type"] = "application/vnd.sqlite3"
+    raw_path = _create_raw_only_snapshot()
+    try:
+        token = _access_token()
+        remote = _find_database(token)
+        headers = _headers(token)
+        headers["Content-Type"] = "application/vnd.sqlite3"
 
-    if remote:
-        response = requests.patch(
-            f"{UPLOAD_API}/files/{quote(remote['id'], safe='')}",
-            headers=headers,
-            params={"uploadType": "media"},
-            data=DB_PATH.read_bytes(),
+        if remote:
+            with raw_path.open("rb") as media:
+                response = requests.patch(
+                    f"{UPLOAD_API}/files/{quote(remote['id'], safe='')}",
+                    headers=headers,
+                    params={"uploadType": "media"},
+                    data=media,
+                    timeout=TIMEOUT,
+                )
+            action = "Updated"
+        else:
+            boundary = "market_hunter_" + uuid.uuid4().hex
+            metadata = json.dumps(
+                {"name": FILE_NAME, "mimeType": "application/vnd.sqlite3"}
+            ).encode("utf-8")
+            media = raw_path.read_bytes()
+            body = (
+                b"--" + boundary.encode() + b"\\r\\n"
+                b"Content-Type: application/json; charset=UTF-8\\r\\n\\r\\n"
+                + metadata + b"\\r\\n"
+                b"--" + boundary.encode() + b"\\r\\n"
+                b"Content-Type: application/vnd.sqlite3\\r\\n\\r\\n"
+                + media + b"\\r\\n"
+                b"--" + boundary.encode() + b"--"
+            )
+            headers["Content-Type"] = f"multipart/related; boundary={boundary}"
+            response = requests.post(
+                f"{UPLOAD_API}/files",
+                headers=headers,
+                params={"uploadType": "multipart", "fields": "id,name,size,modifiedTime"},
+                data=body,
+                timeout=TIMEOUT,
+            )
+            action = "Created"
+
+        if not response.ok:
+            raise RuntimeError(
+                f"Google Drive raw archive upload failed ({response.status_code}): "
+                f"{response.text[:1500]}"
+            )
+        result = response.json()
+        file_id = result.get("id") or (remote.get("id") if remote else None)
+        if not file_id:
+            raise RuntimeError("Google Drive upload response did not contain a file ID.")
+
+        verification = requests.get(
+            f"{API}/files/{quote(file_id, safe='')}",
+            headers=_headers(token),
+            params={"fields": "id,name,size,modifiedTime"},
             timeout=TIMEOUT,
         )
-        action = "Updated"
-    else:
-        boundary = "market_hunter_" + uuid.uuid4().hex
-        metadata = json.dumps(
-            {"name": FILE_NAME, "mimeType": "application/vnd.sqlite3"}
-        ).encode("utf-8")
-        media = DB_PATH.read_bytes()
-        body = (
-            b"--" + boundary.encode() + b"\r\n"
-            b"Content-Type: application/json; charset=UTF-8\r\n\r\n"
-            + metadata + b"\r\n"
-            b"--" + boundary.encode() + b"\r\n"
-            b"Content-Type: application/vnd.sqlite3\r\n\r\n"
-            + media + b"\r\n"
-            b"--" + boundary.encode() + b"--"
-        )
-        headers["Content-Type"] = f"multipart/related; boundary={boundary}"
-        response = requests.post(
-            f"{UPLOAD_API}/files",
-            headers=headers,
-            params={"uploadType": "multipart", "fields": "id,name,size,modifiedTime"},
-            data=body,
-            timeout=TIMEOUT,
-        )
-        action = "Created"
+        verification.raise_for_status()
+        verified = verification.json()
+        local_size = raw_path.stat().st_size
+        remote_size = int(verified.get("size", -1))
+        if remote_size != local_size:
+            raise RuntimeError(
+                f"Google Drive raw archive verification failed: local size {local_size}, "
+                f"remote size {remote_size}."
+            )
 
-    if not response.ok:
-        raise RuntimeError(
-            f"Google Drive upload failed ({response.status_code}): "
-            f"{response.text[:1500]}"
+        print(
+            f"{action} and verified RAW-ONLY Google Drive database "
+            f"'{verified.get('name', FILE_NAME)}': {remote_size} bytes; "
+            f"file id {file_id}; tables={','.join(sorted(RAW_TABLES))}"
         )
-    result = response.json()
-    file_id = result.get("id") or (remote.get("id") if remote else None)
-    if not file_id:
-        raise RuntimeError("Google Drive upload response did not contain a file ID.")
-
-    verification = requests.get(
-        f"{API}/files/{quote(file_id, safe='')}",
-        headers=_headers(token),
-        params={"fields": "id,name,size,modifiedTime"},
-        timeout=TIMEOUT,
-    )
-    verification.raise_for_status()
-    verified = verification.json()
-    local_size = DB_PATH.stat().st_size
-    remote_size = int(verified.get("size", -1))
-    if remote_size != local_size:
-        raise RuntimeError(
-            f"Google Drive verification failed: local size {local_size}, "
-            f"remote size {remote_size}."
-        )
-
-    print(
-        f"{action} and verified Google Drive database "
-        f"'{verified.get('name', FILE_NAME)}': {remote_size} bytes; "
-        f"file id {file_id}"
-    )
+    finally:
+        raw_path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
