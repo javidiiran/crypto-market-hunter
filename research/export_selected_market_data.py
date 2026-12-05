@@ -66,24 +66,36 @@ def parse_levels(raw: str) -> list[tuple[float, float]]:
 def write_partition(kind: str, day: str, rows: list[dict]) -> list[dict]:
     folder = ROOT / kind
     folder.mkdir(parents=True, exist_ok=True)
-    chunks = [rows[i:i + 5000] for i in range(0, len(rows), 5000)] or [[]]
+    chunks: list[list[dict]] = []
+    current: list[dict] = []
+    for row in rows:
+        candidate = current + [row]
+        test_payload = {
+            "schema_version": 1, "dataset": kind, "date_utc": day,
+            "part": 0, "parts_for_day": 1, "row_count": len(candidate),
+            "rows": candidate,
+        }
+        test_size = len((json.dumps(test_payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\\n").encode("utf-8"))
+        if test_size > MAX_FILE_BYTES and current:
+            chunks.append(current)
+            current = [row]
+        elif test_size > MAX_FILE_BYTES:
+            raise RuntimeError(f"Single export row exceeds {MAX_FILE_BYTES} bytes in {kind}/{day}")
+        else:
+            current = candidate
+    if current or not chunks:
+        chunks.append(current)
     outputs = []
     for index, chunk in enumerate(chunks):
         suffix = f"_part_{index:03d}"
         path = folder / f"{day}{suffix}.json"
         payload = {
-            "schema_version": 1,
-            "dataset": kind,
-            "date_utc": day,
-            "part": index,
-            "parts_for_day": len(chunks),
-            "row_count": len(chunk),
-            "rows": chunk,
+            "schema_version": 1, "dataset": kind, "date_utc": day,
+            "part": index, "parts_for_day": len(chunks),
+            "row_count": len(chunk), "rows": chunk,
         }
-        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n"
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\\n"
         size = len(encoded.encode("utf-8"))
-        if size > MAX_FILE_BYTES:
-            raise RuntimeError(f"Export partition too large ({size} bytes): {path}")
         path.write_text(encoded, encoding="utf-8")
         outputs.append({"path": path.as_posix(), "rows": len(chunk), "bytes": size})
     return outputs
@@ -269,6 +281,45 @@ def export_trade_flow(db: sqlite3.Connection) -> list[dict]:
     return [part for day, rows in sorted(partitions.items()) for part in write_partition("trade_flow_5m", day, rows)]
 
 
+
+def parse_utc_day(value: object, milliseconds: bool = False) -> str | None:
+    try:
+        if milliseconds:
+            dt = datetime.fromtimestamp(int(value) / 1000, tz=timezone.utc)
+        else:
+            raw = str(value)
+            if raw.endswith("Z"):
+                raw = raw[:-1] + "+00:00"
+            try:
+                dt = datetime.fromisoformat(raw).astimezone(timezone.utc)
+            except ValueError:
+                stamp = float(raw)
+                if stamp > 1_000_000_000_000:
+                    stamp /= 1000
+                dt = datetime.fromtimestamp(stamp, tz=timezone.utc)
+        return dt.date().isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def export_raw_table(db: sqlite3.Connection, table: str, time_column: str,
+                     dataset: str, milliseconds: bool = False) -> list[dict]:
+    if not table_exists(db, table):
+        return []
+    partitions: dict[str, list[dict]] = defaultdict(list)
+    # Table/column names are fixed by this module, never user supplied.
+    query = f'SELECT * FROM "{table}" ORDER BY "{time_column}"'
+    for row in db.execute(query):
+        day = parse_utc_day(row[time_column], milliseconds=milliseconds)
+        if day:
+            partitions[day].append({key: row[key] for key in row.keys()})
+    return [
+        part
+        for day, rows in sorted(partitions.items())
+        for part in write_partition(dataset, day, rows)
+    ]
+
+
 def export_collection_errors(db: sqlite3.Connection) -> list[dict]:
     partitions: dict[str, list[dict]] = defaultdict(list)
     if not table_exists(db, "collection_errors"):
@@ -303,12 +354,19 @@ def main() -> None:
             "orderbook_hourly": export_orderbooks(db),
             "trade_flow_5m": export_trade_flow(db),
             "collection_errors": export_collection_errors(db),
+            # Complete public-market source rows, including original payloads.
+            "raw_candles": export_raw_table(db, "candles", "candle_time_ms", "raw_candles", milliseconds=True),
+            "raw_ticker_snapshots": export_raw_table(db, "ticker_snapshots", "captured_at", "raw_ticker_snapshots"),
+            "raw_orderbook_snapshots": export_raw_table(db, "orderbook_snapshots", "captured_at", "raw_orderbook_snapshots"),
+            "raw_trades": export_raw_table(db, "trades", "trade_time", "raw_trades"),
+            "raw_events": export_raw_table(db, "raw_events", "captured_at", "raw_events"),
+            "raw_instruments": export_raw_table(db, "instruments", "updated_at", "raw_instruments"),
         }
         manifest = {
             "schema_version": 1,
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
             "source": "Google Drive cumulative SQLite, restored into the validated GitHub Actions workspace",
-            "access_policy": "Public selected analytical market data. Full raw SQLite, raw trade identifiers, full order-book payloads, credentials and private account data are excluded.",
+            "access_policy": "Public selected analytical market data. The full SQLite database remains private in Drive. Public exports include historical public-market rows and payloads; credentials and private account data are excluded.",
             "datasets": outputs,
         }
         ROOT.mkdir(parents=True, exist_ok=True)
