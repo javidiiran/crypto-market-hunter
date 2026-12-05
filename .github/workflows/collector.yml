@@ -199,6 +199,7 @@ jobs:
         run: python -m research.daily_master
 
       - name: Send new Hunter candidates to Telegram
+        continue-on-error: true
         if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
         run: python -m notifications.telegram --send-candidates
 
@@ -221,7 +222,7 @@ jobs:
       # Keep the post-research DB separately so the next run restores learned history too.
       - name: Upload post-research cumulative database checkpoint
         id: research_checkpoint_upload
-        if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
+        if: always() && steps.drive_push.outcome == 'success' && steps.post_collection_validation.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
         uses: actions/upload-artifact@v4
         with:
           name: market-hunter-research-db
