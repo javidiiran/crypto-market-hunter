@@ -268,14 +268,15 @@ def push() -> None:
                 {"name": FILE_NAME, "mimeType": "application/vnd.sqlite3"}
             ).encode("utf-8")
             media = raw_path.read_bytes()
+            crlf = bytes((13, 10))
             body = (
-                b"--" + boundary.encode() + b"\\r\\n"
-                b"Content-Type: application/json; charset=UTF-8\\r\\n\\r\\n"
-                + metadata + b"\\r\\n"
-                b"--" + boundary.encode() + b"\\r\\n"
-                b"Content-Type: application/vnd.sqlite3\\r\\n\\r\\n"
-                + media + b"\\r\\n"
-                b"--" + boundary.encode() + b"--"
+                b"--" + boundary.encode() + crlf
+                + b"Content-Type: application/json; charset=UTF-8" + crlf + crlf
+                + metadata + crlf
+                + b"--" + boundary.encode() + crlf
+                + b"Content-Type: application/vnd.sqlite3" + crlf + crlf
+                + media + crlf
+                + b"--" + boundary.encode() + b"--"
             )
             headers["Content-Type"] = f"multipart/related; boundary={boundary}"
             response = requests.post(
