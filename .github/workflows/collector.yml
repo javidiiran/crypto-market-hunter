@@ -141,20 +141,7 @@ jobs:
         if: always()
         run: |
           if [ -f data/market_hunter.sqlite3 ]; then
-            python - <<'PY'
-          import sqlite3
-          db = sqlite3.connect("data/market_hunter.sqlite3")
-          names = ("instruments", "ticker_snapshots", "candles", "analysis_features",
-                   "forward_labels", "pattern_runs", "pattern_discoveries",
-                   "orderbook_snapshots", "trades", "collection_errors")
-          for table in names:
-              exists = db.execute(
-                  "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-              ).fetchone()
-              if exists:
-                  print(f"{table}: {db.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0]}")
-          db.close()
-          PY
+            python -c 'import sqlite3; db=sqlite3.connect("data/market_hunter.sqlite3"); names=("instruments","ticker_snapshots","candles","analysis_features","forward_labels","pattern_runs","pattern_discoveries","orderbook_snapshots","trades","collection_errors"); [print(f"{t}: {db.execute(chr(83)+chr(69)+chr(76)+chr(69)+chr(67)+chr(84)+chr(32)+chr(67)+chr(79)+chr(85)+chr(78)+chr(84)+chr(40)+chr(42)+chr(41)+chr(32)+chr(70)+chr(82)+chr(79)+chr(77)+chr(32)+t).fetchone()[0]}") for t in names if db.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=?", (t,)).fetchone()]; db.close()'
           else
             echo "No database file was created."
           fi
