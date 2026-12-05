@@ -132,7 +132,7 @@ jobs:
       # Durable raw-only Drive sync occurs only at the 6-hour boundary or a manual run.
       - name: Save raw-only SQLite archive to Google Drive
         id: drive_push
-        if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *') && ((env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != ''))
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *') && ((env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != ''))
         run: python -m storage.drive_sync push
 
       - name: Save raw-only SQLite archive to Cloudflare R2 fallback
@@ -162,11 +162,11 @@ jobs:
 
       # 00:00 Tehran is the daily full-history candidate/version synthesis.
       - name: Build immutable Hunter candidate from the complete history
-        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *')
+        if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *')
         run: python -m learning.strategy_versioner
 
       - name: Send new Hunter candidates to Telegram
-        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
+        if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
         run: python -m notifications.telegram --send-candidates
 
       # Publish derived research only; raw candles, trades, order books and tickers
@@ -185,10 +185,10 @@ jobs:
             echo "Research summary is unchanged."
           fi
 
-      # Save the new working checkpoint before any expensive research step.
+      # Save the full working database after research. If research fails, always preserve the raw collection first.
       - name: Upload rolling cumulative database checkpoint
         id: artifact_upload
-        if: steps.post_collection_validation.outcome == 'success'
+        if: always() && steps.post_collection_validation.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: market-hunter-db
@@ -198,7 +198,7 @@ jobs:
           compression-level: 6
 
       - name: Remove superseded temporary database checkpoints
-        if: steps.artifact_upload.outcome == 'success'
+        if: always() && steps.artifact_upload.outcome == 'success'
         run: |
           old_ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "market-hunter-db" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id')
           for artifact_id in $old_ids; do
