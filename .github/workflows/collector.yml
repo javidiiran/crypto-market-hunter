@@ -1,9 +1,10 @@
-name: Kraken Futures Collector and Daily Pattern Research
+name: Kraken Futures Collector and Scheduled Research
 
 on:
   workflow_dispatch:
   schedule:
     - cron: "*/5 * * * *"
+    # 06:00, 12:00, 18:00 and 00:00 Tehran time (UTC+3:30).
     - cron: "30 2,8,14,20 * * *"
 
 permissions:
@@ -40,6 +41,7 @@ jobs:
       R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
       R2_BUCKET: ${{ secrets.CLOUDFLARE_R2_BUCKET }}
       R2_OBJECT_KEY: market_hunter.sqlite3
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -54,54 +56,56 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
-      - name: Prepare database directory
-        run: mkdir -p data
+      - name: Prepare database directories
+        run: mkdir -p data/restore/artifact data/restore/drive data/restore/r2
 
-      - name: Restore SQLite from Google Drive
-        id: drive_restore
-        continue-on-error: true
-        if: (env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != '')
-        env:
-          DB_PATH: data/restore/drive/market_hunter.sqlite3
-        run: |
-          mkdir -p data/restore/drive
-          python -m storage.drive_sync pull
-
-      - name: Restore SQLite from Cloudflare R2 fallback
-        id: r2_restore
-        continue-on-error: true
-        if: always() && hashFiles('data/restore/drive/market_hunter.sqlite3') == '' && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != ''
-        env:
-          DB_PATH: data/restore/r2/market_hunter.sqlite3
-        run: |
-          mkdir -p data/restore/r2
-          python -m storage.r2_sync pull
-
-      - name: Download latest GitHub database artifact as an independent restore candidate
+      # The artifact is a rolling working checkpoint only. It is not the permanent
+      # raw archive; Google Drive receives the raw-only SQLite snapshot every 6h.
+      - name: Restore latest rolling GitHub database checkpoint
         id: artifact_restore
         continue-on-error: true
-        if: always()
         run: |
-          mkdir -p data/restore/artifact
           latest_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "market-hunter-db" and .expired == false)] | sort_by(.created_at) | last | .workflow_run.id // empty')
           if [ -n "$latest_run" ]; then
-            echo "Downloading latest database artifact from workflow run $latest_run"
+            echo "Downloading rolling database checkpoint from run $latest_run"
             gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name market-hunter-db --dir data/restore/artifact
+            found=$(find data/restore/artifact -type f -name market_hunter.sqlite3 -print -quit)
+            if [ -n "$found" ] && [ "$found" != "data/restore/artifact/market_hunter.sqlite3" ]; then
+              cp "$found" data/restore/artifact/market_hunter.sqlite3
+            fi
           else
-            echo "No unexpired database artifact is available."
+            echo "No unexpired rolling database checkpoint exists."
           fi
+
+      # Drive is read on the 6-hour sync boundary, or used to bootstrap if no
+      # rolling artifact exists. Routine 5-minute collection runs do not call Drive.
+      - name: Restore raw archive from Google Drive
+        id: drive_restore
+        continue-on-error: true
+        if: (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *' || hashFiles('data/restore/artifact/market_hunter.sqlite3') == '') && ((env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != ''))
+        env:
+          DB_PATH: data/restore/drive/market_hunter.sqlite3
+        run: python -m storage.drive_sync pull
+
+      - name: Restore raw archive from Cloudflare R2 fallback
+        id: r2_restore
+        continue-on-error: true
+        if: always() && hashFiles('data/restore/drive/market_hunter.sqlite3') == '' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *' || hashFiles('data/restore/artifact/market_hunter.sqlite3') == '') && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != ''
+        env:
+          DB_PATH: data/restore/r2/market_hunter.sqlite3
+        run: python -m storage.r2_sync pull
 
       - name: Select the newest valid cumulative database
         id: select_database
         if: always()
         run: python -m storage.restore_latest
 
-      - name: Validate selected cumulative SQLite archive
-        id: database_validation
+      - name: Validate restored database before collection
+        id: pre_collection_validation
         if: always() && hashFiles('data/market_hunter.sqlite3') != ''
         run: python -m storage.validate_db
 
-      - name: Require a valid historical database before collection
+      - name: Require valid historical data before collection
         if: always()
         run: |
           if [ ! -s data/market_hunter.sqlite3 ]; then
@@ -116,70 +120,92 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Run bounded collector session
+      - name: Collect Kraken Futures market data
+        id: collector
         run: python main.py --session-seconds 180
 
-      - name: Analyze market history and create forward labels
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *'
-        run: python -m analysis.analyzer
+      - name: Validate cumulative database after collection
+        id: post_collection_validation
+        if: always() && steps.collector.outcome == 'success'
+        run: python -m storage.validate_db
 
-      - name: Discover and validate pre-pump and pre-dump patterns
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *'
-        run: python -m analysis.pattern_miner
-
-      - name: Evaluate baseline backtest
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *'
-        run: python -m analysis.backtester
-
-      - name: Build current Hunter watchlist from latest research
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *'
-        run: python -m analysis.hunter
-
-      - name: Evaluate all historical Hunter candidates and record learning
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *'
-        run: python -m learning.signal_evaluator
-
-      - name: Build immutable Hunter candidate version from the complete history
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *'
-        run: python -m learning.strategy_versioner
-
-      - name: Send new Hunter candidates to Telegram
-        if: (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
-        run: python -m notifications.telegram --send-candidates
-
-      - name: Save updated SQLite database to Google Drive
-        id: drive_push
-        continue-on-error: true
-        if: always() && steps.database_validation.outcome == 'success' && ((env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != '')) && hashFiles('data/market_hunter.sqlite3') != ''
-        run: python -m storage.drive_sync push
-
-      - name: Save updated SQLite database to Cloudflare R2 fallback
-        if: always() && steps.database_validation.outcome == 'success' && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && hashFiles('data/market_hunter.sqlite3') != ''
-        run: python -m storage.r2_sync push
-
-      - name: Upload rolling GitHub backup
-        if: always() && steps.database_validation.outcome == 'success' && hashFiles('data/market_hunter.sqlite3') != ''
+      # Save the new working checkpoint before any expensive research step.
+      - name: Upload rolling cumulative database checkpoint
+        id: artifact_upload
+        if: steps.post_collection_validation.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: market-hunter-db
           path: data/market_hunter.sqlite3
           retention-days: 90
           if-no-files-found: error
+          compression-level: 6
 
-      - name: Publish latest research snapshot for assistant continuity
-        if: always() && steps.database_validation.outcome == 'success' && hashFiles('data/market_hunter.sqlite3') != ''
+      - name: Remove superseded temporary database checkpoints
+        if: steps.artifact_upload.outcome == 'success'
+        run: |
+          old_ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "market-hunter-db" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id')
+          for artifact_id in $old_ids; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" >/dev/null
+          done
+          echo "Kept the newest rolling checkpoint. Historical research reports are not deleted."
+
+      # Durable raw-only Drive sync occurs only at the 6-hour boundary or a manual run.
+      - name: Save raw-only SQLite archive to Google Drive
+        id: drive_push
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *') && ((env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != ''))
+        run: python -m storage.drive_sync push
+
+      - name: Save raw-only SQLite archive to Cloudflare R2 fallback
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *') && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != ''
+        run: python -m storage.r2_sync push
+
+      # Research is deliberately downstream of a successful raw Drive sync.
+      - name: Analyze market history and create forward labels
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
+        run: python -m analysis.analyzer
+
+      - name: Discover and validate pre-pump and pre-dump patterns
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
+        run: python -m analysis.pattern_miner
+
+      - name: Evaluate baseline backtest
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
+        run: python -m analysis.backtester
+
+      - name: Build current Hunter watchlist from latest research
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
+        run: python -m analysis.hunter
+
+      - name: Evaluate all historical Hunter candidates and record learning
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
+        run: python -m learning.signal_evaluator
+
+      # 00:00 Tehran is the daily full-history candidate/version synthesis.
+      - name: Build immutable Hunter candidate from the complete history
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *')
+        run: python -m learning.strategy_versioner
+
+      - name: Send new Hunter candidates to Telegram
+        if: success() && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
+        run: python -m notifications.telegram --send-candidates
+
+      # Publish derived research only; raw candles, trades, order books and tickers
+      # are never committed to the public repository.
+      - name: Publish append-only research summary archive to GitHub
+        if: success()
         run: |
           python -m research.publish_snapshot
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A research
           if ! git diff --cached --quiet; then
-            git commit -m "Update latest Market Hunter research snapshot"
+            git commit -m "Archive validated Market Hunter research summary"
             git push
           else
-            echo "Research snapshot is unchanged."
+            echo "Research summary is unchanged."
           fi
 
-      - name: Database and discovery summary
+      - name: Database and collection freshness summary
         if: always()
         run: python -m storage.db_summary
