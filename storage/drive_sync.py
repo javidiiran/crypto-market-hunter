@@ -31,6 +31,37 @@ def _required(name: str) -> str:
 
 
 def _access_token() -> str:
+    bridge_url = os.getenv("GOOGLE_DRIVE_BRIDGE_URL", "").strip()
+    bridge_key = os.getenv("GOOGLE_DRIVE_BRIDGE_KEY", "").strip()
+
+    if bridge_url or bridge_key:
+        if not bridge_url or not bridge_key:
+            raise RuntimeError(
+                "Both GOOGLE_DRIVE_BRIDGE_URL and GOOGLE_DRIVE_BRIDGE_KEY are required."
+            )
+        response = requests.post(
+            bridge_url,
+            json={"action": "token", "key": bridge_key},
+            timeout=TIMEOUT,
+        )
+        if not response.ok:
+            raise RuntimeError(
+                f"Google Drive Bridge request failed ({response.status_code}). "
+                "Check the Apps Script deployment and bridge secret."
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                "Google Drive Bridge returned a non-JSON response. "
+                "Check that the latest Web App version is deployed."
+            ) from exc
+        token = payload.get("access_token") if payload.get("ok") is True else None
+        if not token:
+            error = payload.get("error", "Bridge did not provide an access token.")
+            raise RuntimeError(f"Google Drive Bridge rejected the request: {error}")
+        return str(token)
+
     client_id = _required("GOOGLE_DRIVE_CLIENT_ID")
     client_secret = _required("GOOGLE_DRIVE_CLIENT_SECRET")
     refresh_token = _required("GOOGLE_DRIVE_REFRESH_TOKEN")
@@ -186,10 +217,30 @@ def push() -> None:
             f"{response.text[:1500]}"
         )
     result = response.json()
+    file_id = result.get("id") or (remote.get("id") if remote else None)
+    if not file_id:
+        raise RuntimeError("Google Drive upload response did not contain a file ID.")
+
+    verification = requests.get(
+        f"{API}/files/{quote(file_id, safe='')}",
+        headers=_headers(token),
+        params={"fields": "id,name,size,modifiedTime"},
+        timeout=TIMEOUT,
+    )
+    verification.raise_for_status()
+    verified = verification.json()
+    local_size = DB_PATH.stat().st_size
+    remote_size = int(verified.get("size", -1))
+    if remote_size != local_size:
+        raise RuntimeError(
+            f"Google Drive verification failed: local size {local_size}, "
+            f"remote size {remote_size}."
+        )
+
     print(
-        f"{action} Google Drive database '{result.get('name', FILE_NAME)}': "
-        f"{result.get('size', DB_PATH.stat().st_size)} bytes; "
-        f"file id {result.get('id', 'unknown')}"
+        f"{action} and verified Google Drive database "
+        f"'{verified.get('name', FILE_NAME)}': {remote_size} bytes; "
+        f"file id {file_id}"
     )
 
 
