@@ -70,7 +70,7 @@ def write_partition(kind: str, day: str, rows: list[dict]) -> list[dict]:
     chunks = [rows[i:i + 5000] for i in range(0, len(rows), 5000)] or [[]]
     outputs = []
     for index, chunk in enumerate(chunks):
-        suffix = "" if len(chunks) == 1 else f"_part_{index:03d}"
+        suffix = f"_part_{index:03d}"
         path = folder / f"{day}{suffix}.json"
         payload = {
             "schema_version": 1,
@@ -81,7 +81,7 @@ def write_partition(kind: str, day: str, rows: list[dict]) -> list[dict]:
             "row_count": len(chunk),
             "rows": chunk,
         }
-        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\\n"
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n"
         size = len(encoded.encode("utf-8"))
         if size > MAX_FILE_BYTES:
             raise RuntimeError(f"Export partition too large ({size} bytes): {path}")
@@ -212,7 +212,7 @@ def export_trade_flow(db: sqlite3.Connection) -> list[dict]:
             dt = datetime.fromisoformat(raw).astimezone(timezone.utc)
         except (TypeError, ValueError):
             try:
-                dt = datetime.fromtimestamp(float(r["trade_time"]), tz=timezone.utc)
+                stamp = float(r["trade_time"])\n                if stamp > 1_000_000_000_000:\n                    stamp /= 1000\n                dt = datetime.fromtimestamp(stamp, tz=timezone.utc)
             except (TypeError, ValueError, OSError):
                 continue
         bucket = dt.replace(minute=(dt.minute // 5) * 5, second=0, microsecond=0)
