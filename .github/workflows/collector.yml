@@ -58,7 +58,7 @@ jobs:
         run: mkdir -p data
 
       - name: Restore SQLite from Google Drive
-        continue-on-error: true
+        id: drive_restore
         if: (env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != '')
         run: python -m storage.drive_sync pull
 
@@ -124,16 +124,15 @@ jobs:
         run: python -m notifications.telegram --send-candidates
 
       - name: Save updated SQLite database to Google Drive
-        continue-on-error: true
-        if: always() && ((env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != '')) && hashFiles('data/market_hunter.sqlite3') != ''
+        if: always() && steps.drive_restore.outcome == 'success' && ((env.GOOGLE_DRIVE_BRIDGE_URL != '' && env.GOOGLE_DRIVE_BRIDGE_KEY != '') || (env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != '')) && hashFiles('data/market_hunter.sqlite3') != ''
         run: python -m storage.drive_sync push
 
       - name: Save updated SQLite database to Cloudflare R2 fallback
-        if: always() && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && hashFiles('data/market_hunter.sqlite3') != ''
+        if: always() && steps.drive_restore.outcome != 'failure' && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && hashFiles('data/market_hunter.sqlite3') != ''
         run: python -m storage.r2_sync push
 
       - name: Upload rolling GitHub backup
-        if: always() && hashFiles('data/market_hunter.sqlite3') != ''
+        if: always() && steps.drive_restore.outcome != 'failure' && hashFiles('data/market_hunter.sqlite3') != ''
         uses: actions/upload-artifact@v4
         with:
           name: market-hunter-db
@@ -142,7 +141,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish latest research snapshot for assistant continuity
-        if: always() && hashFiles('data/market_hunter.sqlite3') != ''
+        if: always() && steps.drive_restore.outcome != 'failure' && hashFiles('data/market_hunter.sqlite3') != ''
         run: |
           python -m research.publish_snapshot
           git config user.name "github-actions[bot]"
