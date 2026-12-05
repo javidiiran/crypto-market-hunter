@@ -1,4 +1,4 @@
-"""Smoke-test the public Apps Script read endpoint for the private Drive JSON mirror."""
+"""Verify Apps Script health, manifest access, and a real Drive JSON partition."""
 from __future__ import annotations
 
 import json
@@ -19,12 +19,9 @@ def endpoint_url() -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
 
 
-def get_json(session: requests.Session, base: str, action: str) -> dict:
+def get_json(session: requests.Session, base: str, params: dict) -> dict:
     response = session.get(
-        base,
-        params={"action": action},
-        timeout=(15, 60),
-        allow_redirects=True,
+        base, params=params, timeout=(15, 90), allow_redirects=True,
         headers={"Accept": "application/json", "Cache-Control": "no-cache"},
     )
     response.raise_for_status()
@@ -33,47 +30,72 @@ def get_json(session: requests.Session, base: str, action: str) -> dict:
     except json.JSONDecodeError as exc:
         preview = response.text[:300].replace("\\n", " ")
         raise RuntimeError(
-            f"Apps Script action={action} returned non-JSON content "
+            f"Apps Script params={params!r} returned non-JSON content "
             f"(final_url={response.url!r}, content_type={response.headers.get('Content-Type')!r}, "
             f"body_prefix={preview!r})."
         ) from exc
     if not isinstance(payload, dict):
-        raise RuntimeError(f"Apps Script action={action} did not return a JSON object.")
+        raise RuntimeError(f"Apps Script params={params!r} did not return a JSON object.")
     if payload.get("ok") is False:
-        raise RuntimeError(f"Apps Script action={action} returned error: {payload.get('error')}")
+        raise RuntimeError(f"Apps Script params={params!r} returned error: {payload.get('error')}")
     return payload
 
 
 def main() -> int:
     base = endpoint_url()
     with requests.Session() as session:
-        health = get_json(session, base, "health")
+        health = get_json(session, base, {"action": "health"})
         if health.get("ok") is not True:
             raise RuntimeError(f"Health check did not report ok=true: {health}")
         print(f"HEALTH_OK service={health.get('service')} version={health.get('version')}")
 
-        manifest = get_json(session, base, "manifest")
+        manifest = get_json(session, base, {"action": "manifest"})
         datasets = manifest.get("datasets")
         if not isinstance(datasets, dict) or not datasets:
             raise RuntimeError("Manifest is valid JSON but has no non-empty datasets object.")
 
-        total_parts = 0
-        total_rows = 0
+        total_parts = total_rows = 0
+        candidates = []
+        preferred = ("candles", "raw_candles", "raw_trades", "raw_ticker_snapshots")
         for dataset, parts in datasets.items():
             if not isinstance(parts, list):
                 raise RuntimeError(f"Manifest dataset {dataset!r} is not a partition list.")
             total_parts += len(parts)
-            total_rows += sum(int(part.get("rows", 0)) for part in parts if isinstance(part, dict))
+            total_rows += sum(int(p.get("rows", 0)) for p in parts if isinstance(p, dict))
+            for part in parts:
+                if isinstance(part, dict) and part.get("drive_file_name"):
+                    candidates.append((dataset, part))
+        if total_parts == 0 or not candidates:
+            raise RuntimeError("Manifest has no downloadable Drive data partitions.")
 
-        if total_parts == 0:
-            raise RuntimeError("Manifest contains no data partitions.")
+        order = {name: i for i, name in enumerate(preferred)}
+        candidates.sort(key=lambda item: (order.get(item[0], len(order)), item[1].get("drive_file_name", "")))
+        dataset, part = candidates[0]
+        filename = part["drive_file_name"]
+        payload = get_json(session, base, {"action": "dataset", "name": filename})
 
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            raise RuntimeError(f"Dataset {filename!r} did not return a rows array.")
+        expected_rows = int(part.get("rows", payload.get("row_count", -1)))
+        if expected_rows >= 0 and len(rows) != expected_rows:
+            raise RuntimeError(
+                f"Downloaded partition row mismatch for {filename}: expected={expected_rows}, actual={len(rows)}"
+            )
+        if rows and not isinstance(rows[0], dict):
+            raise RuntimeError(f"Dataset {filename!r} rows are not JSON objects.")
+        columns = sorted(rows[0].keys()) if rows else []
+        print(
+            "DATASET_DOWNLOAD_OK "
+            f"dataset={dataset} file={filename} rows={len(rows)} "
+            f"columns={','.join(columns[:20])} bytes={len(json.dumps(payload, ensure_ascii=False).encode('utf-8'))}"
+        )
         print(
             "MANIFEST_OK "
             f"datasets={len(datasets)} partitions={total_parts} rows={total_rows} "
             f"generated_at_utc={manifest.get('generated_at_utc')}"
         )
-        print("DRIVE_JSON_READ_API_VERIFIED")
+        print("DRIVE_JSON_CONTENT_VERIFIED")
     return 0
 
 
