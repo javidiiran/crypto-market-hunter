@@ -102,6 +102,48 @@ def build_candidate_version() -> dict:
                     int(row["correct"] or 0) / resolved if resolved else None
                 )
 
+        historical_candidates = []
+        if "hunter_candidates" in tables:
+            historical_candidates = [dict(r) for r in db.execute("""
+                SELECT id, captured_at, symbol, direction, score,
+                       reasons_json, features_json, candle_time_ms
+                FROM hunter_candidates ORDER BY captured_at, id
+            """)]
+
+        historical_evaluations = []
+        if "hunter_signal_evaluations" in tables:
+            historical_evaluations = [dict(r) for r in db.execute("""
+                SELECT candidate_id, horizon_hours, evaluated_at, symbol,
+                       direction, score, outcome, directional_result,
+                       max_up_pct, max_down_pct
+                FROM hunter_signal_evaluations
+                ORDER BY candidate_id, horizon_hours
+            """)]
+
+        all_pattern_discoveries = []
+        if "pattern_discoveries" in tables:
+            all_pattern_discoveries = [dict(r) for r in db.execute("""
+                SELECT run_id, horizon_hours, direction, conditions_json,
+                       train_support, validation_support, test_support,
+                       train_precision, validation_precision, test_precision,
+                       validation_lift, test_lift, metrics_json
+                FROM pattern_discoveries ORDER BY run_id, horizon_hours, direction, id
+            """)]
+
+        all_backtests = []
+        if "backtest_runs" in tables:
+            all_backtests = [dict(r) for r in db.execute("""
+                SELECT id, created_at, horizon_hours, result_json
+                FROM backtest_runs ORDER BY id
+            """)]
+
+        all_collection_errors = []
+        if "collection_errors" in tables:
+            all_collection_errors = [dict(r) for r in db.execute("""
+                SELECT id, endpoint, symbol, occurred_at, error
+                FROM collection_errors ORDER BY id
+            """)]
+
         candidate_count = counts.get("hunter_candidates", 0)
         latest_candidate = None
         if "hunter_candidates" in tables:
@@ -137,6 +179,11 @@ def build_candidate_version() -> dict:
             "validated_patterns_from_latest_full_history_mining": patterns,
             "historical_pattern_run_index": pattern_history,
             "all_history_signal_performance": evaluation_summary,
+            "all_historical_hunter_candidates": historical_candidates,
+            "all_historical_signal_evaluations": historical_evaluations,
+            "all_historical_pattern_discoveries": all_pattern_discoveries,
+            "all_historical_backtest_runs": all_backtests,
+            "all_historical_collection_errors": all_collection_errors,
             "engine_baseline": {
                 "direction_source": "sign of 1h return",
                 "score_rules": [
