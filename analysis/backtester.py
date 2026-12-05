@@ -71,4 +71,5 @@ def run_backtest(horizon_hours: int = 20) -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(run_backtest(), indent=2))
+    results = [run_backtest(horizon) for horizon in (10, 20)]
+    print(json.dumps({"backtests": results}, indent=2))
