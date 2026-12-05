@@ -212,7 +212,10 @@ def export_trade_flow(db: sqlite3.Connection) -> list[dict]:
             dt = datetime.fromisoformat(raw).astimezone(timezone.utc)
         except (TypeError, ValueError):
             try:
-                stamp = float(r["trade_time"])\n                if stamp > 1_000_000_000_000:\n                    stamp /= 1000\n                dt = datetime.fromtimestamp(stamp, tz=timezone.utc)
+                stamp = float(r["trade_time"])
+                if stamp > 1_000_000_000_000:
+                    stamp /= 1000
+                dt = datetime.fromtimestamp(stamp, tz=timezone.utc)
             except (TypeError, ValueError, OSError):
                 continue
         bucket = dt.replace(minute=(dt.minute // 5) * 5, second=0, microsecond=0)
