@@ -90,6 +90,26 @@ def main() -> None:
                     FROM collection_errors ORDER BY id DESC LIMIT 10
                 """)]
 
+        learning_summary = []
+        if "hunter_signal_evaluations" in names:
+            learning_summary = [dict(r) for r in db.execute("""
+                SELECT horizon_hours, direction,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN directional_result='CORRECT' THEN 1 ELSE 0 END) AS correct,
+                       SUM(CASE WHEN directional_result='WRONG' THEN 1 ELSE 0 END) AS wrong,
+                       SUM(CASE WHEN directional_result='NO_TARGET' THEN 1 ELSE 0 END) AS no_target,
+                       SUM(CASE WHEN directional_result='AMBIGUOUS' THEN 1 ELSE 0 END) AS ambiguous
+                FROM hunter_signal_evaluations
+                GROUP BY horizon_hours, direction
+                ORDER BY horizon_hours, direction
+            """)]
+            for item in learning_summary:
+                resolved = int(item.get("correct") or 0) + int(item.get("wrong") or 0)
+                item["resolved"] = resolved
+                item["hit_rate_resolved"] = (
+                    int(item.get("correct") or 0) / resolved if resolved else None
+                )
+
         snapshot = {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
             "github_run_id": os.getenv("GITHUB_RUN_ID"),
@@ -101,6 +121,7 @@ def main() -> None:
             "latest_ticker_capture_utc": latest_ticker,
             "candles_by_timeframe": latest_candles,
             "latest_hunter_candidates": candidates,
+            "historical_hunter_learning": learning_summary,
             "recent_collection_errors": errors,
             "data_policy": "Aggregates and compact research summaries only; no raw market history or secrets.",
         }
@@ -141,6 +162,24 @@ def main() -> None:
                 )
         else:
             lines.append("No Hunter candidates are recorded yet.")
+        lines += ["", "## Historical Hunter signal evaluation", ""]
+        if learning_summary:
+            lines += [
+                "| Horizon | Direction | Total | Correct | Wrong | No target | Ambiguous | Resolved hit rate |",
+                "|---:|---|---:|---:|---:|---:|---:|---:|",
+            ]
+            for item in learning_summary:
+                rate = item["hit_rate_resolved"]
+                rate_text = "n/a" if rate is None else f"{rate:.1%}"
+                lines.append(
+                    f"| {item['horizon_hours']}h | {item['direction']} | {item['total']} | "
+                    f"{item['correct'] or 0} | {item['wrong'] or 0} | "
+                    f"{item['no_target'] or 0} | {item['ambiguous'] or 0} | {rate_text} |"
+                )
+            lines += ["", "Detailed report: [research/learning_report.md](learning_report.md)"]
+        else:
+            lines.append("No historical Hunter evaluation results are available yet.")
+
         lines += ["", "## Recent collection errors", ""]
         if errors:
             for e in errors:
