@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "*/5 * * * *"
-    - cron: "7 0 * * *"
+    - cron: "30 20 * * *"
 
 permissions:
   contents: write
@@ -105,27 +105,27 @@ jobs:
         run: python main.py --session-seconds 180
 
       - name: Analyze market history and create forward labels
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *'
         run: python -m analysis.analyzer
 
       - name: Discover and validate pre-pump and pre-dump patterns
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *'
         run: python -m analysis.pattern_miner
 
       - name: Evaluate baseline backtest
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *'
         run: python -m analysis.backtester
 
       - name: Build current Hunter watchlist from latest research
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *'
         run: python -m analysis.hunter
 
       - name: Evaluate all historical Hunter candidates and record learning
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *'
         run: python -m learning.signal_evaluator
 
       - name: Send new Hunter candidates to Telegram
-        if: (github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
+        if: (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 20 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
         run: python -m notifications.telegram --send-candidates
 
       - name: Save updated SQLite database to Google Drive
