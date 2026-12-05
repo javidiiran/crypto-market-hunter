@@ -29,10 +29,12 @@ def get_json(session: requests.Session, base: str, params: dict) -> dict:
         payload = response.json()
     except json.JSONDecodeError as exc:
         preview = response.text[:300].replace("\\n", " ")
+        tail = response.text[-300:].replace("\\n", " ")
         raise RuntimeError(
-            f"Apps Script params={params!r} returned non-JSON content "
+            f"Apps Script params={params!r} JSON parse failed: {exc.msg} "
+            f"at line={exc.lineno}, column={exc.colno}; chars={len(response.text)} "
             f"(final_url={response.url!r}, content_type={response.headers.get('Content-Type')!r}, "
-            f"body_prefix={preview!r})."
+            f"body_prefix={preview!r}, body_tail={tail!r})."
         ) from exc
     if not isinstance(payload, dict):
         raise RuntimeError(f"Apps Script params={params!r} did not return a JSON object.")
