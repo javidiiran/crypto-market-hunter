@@ -146,7 +146,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish latest research snapshot for assistant continuity
-        if: always() && steps.drive_restore.outcome != 'failure' && hashFiles('data/market_hunter.sqlite3') != ''
+        if: always() && steps.drive_restore.outcome != 'failure' && steps.database_validation.outcome != 'failure' && hashFiles('data/market_hunter.sqlite3') != ''
         run: |
           python -m research.publish_snapshot
           git config user.name "github-actions[bot]"
