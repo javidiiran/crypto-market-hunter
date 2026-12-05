@@ -15,6 +15,7 @@ from pathlib import Path
 from config import DB_PATH
 
 OUT = Path("research")
+ARCHIVE = OUT / "archive"
 JSON_PATH = OUT / "latest_snapshot.json"
 MD_PATH = OUT / "latest_report.md"
 
@@ -127,6 +128,11 @@ def main() -> None:
         }
 
         OUT.mkdir(parents=True, exist_ok=True)
+        ARCHIVE.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+        run_id = os.getenv("GITHUB_RUN_ID", "manual")
+        archive_json = ARCHIVE / f"snapshot_{stamp}_run_{run_id}.json"
+        archive_md = ARCHIVE / f"snapshot_{stamp}_run_{run_id}.md"
         JSON_PATH.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
         lines = [
@@ -191,8 +197,12 @@ def main() -> None:
             lines.append("No collection errors are recorded.")
         lines += ["", "> This file is a compact continuity snapshot, not the source database. "
                   "The cumulative SQLite database remains in Google Drive.", ""]
-        MD_PATH.write_text("\n".join(lines), encoding="utf-8")
-        print(f"Published research snapshot: {JSON_PATH} and {MD_PATH}")
+        rendered = "\n".join(lines)
+        MD_PATH.write_text(rendered, encoding="utf-8")
+        archive_json.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        archive_md.write_text(rendered, encoding="utf-8")
+        print(f"Published current snapshot: {JSON_PATH} and {MD_PATH}")
+        print(f"Created immutable research archive: {archive_json} and {archive_md}")
     finally:
         db.close()
 
