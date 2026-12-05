@@ -1,7 +1,7 @@
 # Market Hunter — Historical signal learning report
 
-- Generated UTC: 2026-12-05T12:21:16.118143+00:00
-- Archived Hunter candidate rows: 162
+- Generated UTC: 2026-12-05T18:37:39.851653+00:00
+- Archived Hunter candidate rows: 187
 - Matured candidate/horizon evaluations: 0
 - Evaluations inserted/refreshed this run: 0
 
