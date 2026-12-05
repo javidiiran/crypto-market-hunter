@@ -1,0 +1,36 @@
+name: Verify Google Drive JSON Read API
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/drive-json-api-check.yml"
+      - "scripts/check_drive_json_api.py"
+  workflow_dispatch:
+  schedule:
+    - cron: "15 3,9,15,21 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drive-json-api-check
+  cancel-in-progress: false
+
+jobs:
+  verify-read-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install requests
+        run: python -m pip install requests>=2.31.0
+      - name: Check Apps Script health and Drive manifest
+        env:
+          GOOGLE_DRIVE_BRIDGE_URL: ${{ secrets.GOOGLE_DRIVE_BRIDGE_URL }}
+        run: python scripts/check_drive_json_api.py
