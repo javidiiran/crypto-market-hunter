@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/collector.yml'
+      - 'research/export_selected_market_data.py'
+      - 'scripts/check_drive_json_api.py'
   workflow_dispatch:
   schedule:
     - cron: "*/5 * * * *"
@@ -216,6 +218,11 @@ jobs:
         run: |
           python -m research.export_selected_market_data
           python -m storage.drive_json_archive push
+
+      # Verify a real partition download immediately after publishing the Drive mirror.
+      - name: Verify Google Drive JSON read API after archive upload
+        if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
+        run: python scripts/check_drive_json_api.py
 
       # Publish research summaries and learning reports only; no market-data partitions.
       - name: Publish append-only research summary archive to GitHub
