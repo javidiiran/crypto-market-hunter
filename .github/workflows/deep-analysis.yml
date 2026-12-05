@@ -1,0 +1,117 @@
+name: Market Hunter Deep Analysis (Drive Copy Only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Independent from the collector. Never cancel or lock collector runs.
+concurrency:
+  group: market-hunter-deep-analysis
+  cancel-in-progress: false
+
+jobs:
+  deep-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DB_PATH: data/market_hunter.sqlite3
+      GOOGLE_DRIVE_BRIDGE_URL: ${{ secrets.GOOGLE_DRIVE_BRIDGE_URL }}
+      GOOGLE_DRIVE_BRIDGE_KEY: ${{ secrets.GOOGLE_DRIVE_BRIDGE_KEY }}
+      GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+      GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+      GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+      GOOGLE_DRIVE_DB_NAME: market_hunter.sqlite3
+
+    steps:
+      - name: Checkout analysis code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Prepare temporary workspace
+        run: mkdir -p data research/deep_analysis_output
+
+      # This workflow only downloads the Drive database. It never writes to Drive.
+      - name: Download a temporary copy from Google Drive
+        id: drive_pull
+        run: |
+          python -m storage.drive_sync pull
+          if [ ! -s data/market_hunter.sqlite3 ]; then
+            echo "::error::No cumulative database was downloaded from Google Drive."
+            exit 1
+          fi
+
+      - name: Validate downloaded source database
+        run: python -m storage.validate_db
+
+      # All analysis writes are confined to this runner's temporary database copy.
+      - name: Rebuild historical features and forward labels
+        run: python -m analysis.analyzer
+
+      - name: Mine and validate historical pre-pump and pre-dump patterns
+        run: python -m analysis.pattern_miner
+
+      - name: Run historical baseline backtests
+        run: python -m analysis.backtester
+
+      - name: Build experimental Hunter candidates from the complete history
+        run: python -m analysis.hunter
+
+      - name: Write deep-analysis inventory
+        run: |
+          python - <<'PY'
+          import json, sqlite3
+          from pathlib import Path
+          from datetime import datetime, timezone
+          db = sqlite3.connect("file:data/market_hunter.sqlite3?mode=ro", uri=True)
+          tables = [r[0] for r in db.execute(
+              "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+          )]
+          counts = {}
+          for name in tables:
+              safe = name.replace('"', '""')
+              counts[name] = db.execute(f'SELECT COUNT(*) FROM "{safe}"').fetchone()[0]
+          db.close()
+          Path("research/deep_analysis_output").mkdir(parents=True, exist_ok=True)
+          report = {
+              "created_at_utc": datetime.now(timezone.utc).isoformat(),
+              "source": "temporary read-only download from Google Drive; analysis ran on local copy",
+              "database_tables": counts,
+              "policy": "No upload or modification of the Google Drive source database. Temporary runner files are removed when the job ends."
+          }
+          Path("research/deep_analysis_output/inventory.json").write_text(
+              json.dumps(report, indent=2), encoding="utf-8"
+          )
+          print(json.dumps(report, indent=2))
+          PY
+
+      # Short-lived handoff for ChatGPT/user retrieval; not committed to Git.
+      - name: Package temporary full-history analysis for handoff
+        if: always() && steps.drive_pull.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-hunter-deep-analysis-${{ github.run_id }}
+          path: |
+            data/market_hunter.sqlite3
+            research/deep_analysis_output/
+            research/pattern_report.md
+            research/backtest_report.md
+          retention-days: 1
+          if-no-files-found: warn
+          compression-level: 6
+
+      - name: Remove temporary database and working files
+        if: always()
+        run: |
+          rm -rf data research/deep_analysis_output
+          echo "Temporary runner copy removed. Google Drive source was not modified."
