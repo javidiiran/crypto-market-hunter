@@ -79,7 +79,9 @@ def _inspect(path: Path) -> tuple[float, int] | None:
 def main() -> None:
     # Prefer the full working checkpoint on an exact freshness tie so
     # derived research history survives; fresher raw archives still win by timestamp.
+    # Prefer the post-research checkpoint on an exact freshness tie.
     candidates = [
+        ROOT / "artifact_research" / "market_hunter.sqlite3",
         ROOT / "artifact" / "market_hunter.sqlite3",
         ROOT / "drive" / "market_hunter.sqlite3",
         ROOT / "r2" / "market_hunter.sqlite3",
@@ -103,7 +105,7 @@ def main() -> None:
             "Collection is stopped to protect historical data; no empty database will be created."
         )
 
-    # Freshness wins. On an exact timestamp tie, prefer the full artifact, then Drive, then R2.
+    # Freshness wins. On a tie: post-research artifact, rolling artifact, Drive, then R2.
     valid.sort(key=lambda item: (item[0], -item[1]), reverse=True)
     freshness, priority, size, source = valid[0]
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
