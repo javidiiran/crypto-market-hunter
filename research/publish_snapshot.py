@@ -111,73 +111,6 @@ def main() -> None:
                     int(item.get("correct") or 0) / resolved if resolved else None
                 )
 
-        historical_candidates = []
-        if "hunter_candidates" in names:
-            for row in db.execute("""
-                SELECT id, captured_at, symbol, direction, score,
-                       reasons_json, features_json, candle_time_ms
-                FROM hunter_candidates ORDER BY id
-            """):
-                item = dict(row)
-                for source, target in (("reasons_json", "reasons"), ("features_json", "features")):
-                    try:
-                        item[target] = json.loads(item.pop(source))
-                    except (TypeError, ValueError):
-                        item.pop(source, None)
-                historical_candidates.append(item)
-
-        pattern_runs = []
-        if "pattern_runs" in names:
-            for row in db.execute("""
-                SELECT id, discovered_at, samples_10h, samples_20h,
-                       patterns_found, report_json
-                FROM pattern_runs ORDER BY id
-            """):
-                item = dict(row)
-                try:
-                    item["report"] = json.loads(item.pop("report_json"))
-                except (TypeError, ValueError):
-                    item.pop("report_json", None)
-                pattern_runs.append(item)
-
-        pattern_discoveries = []
-        if "pattern_discoveries" in names:
-            for row in db.execute("""
-                SELECT id, run_id, horizon_hours, direction, conditions_json,
-                       train_support, validation_support, test_support,
-                       train_precision, validation_precision, test_precision,
-                       validation_lift, test_lift, metrics_json
-                FROM pattern_discoveries ORDER BY id
-            """):
-                item = dict(row)
-                for source, target in (("conditions_json", "conditions"), ("metrics_json", "metrics")):
-                    try:
-                        item[target] = json.loads(item.pop(source))
-                    except (TypeError, ValueError):
-                        item.pop(source, None)
-                pattern_discoveries.append(item)
-
-        backtest_runs = []
-        if "backtest_runs" in names:
-            for row in db.execute("""
-                SELECT id, created_at, horizon_hours, result_json
-                FROM backtest_runs ORDER BY id
-            """):
-                item = dict(row)
-                try:
-                    item["result"] = json.loads(item.pop("result_json"))
-                except (TypeError, ValueError):
-                    item.pop("result_json", None)
-                backtest_runs.append(item)
-
-        signal_evaluations = []
-        if "hunter_signal_evaluations" in names:
-            signal_evaluations = [dict(row) for row in db.execute("""
-                SELECT candidate_id, horizon_hours, evaluated_at, symbol, direction,
-                       score, outcome, directional_result, max_up_pct, max_down_pct
-                FROM hunter_signal_evaluations ORDER BY candidate_id, horizon_hours
-            """)]
-
         snapshot = {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
             "github_run_id": os.getenv("GITHUB_RUN_ID"),
@@ -188,15 +121,9 @@ def main() -> None:
             "table_counts": counts,
             "latest_ticker_capture_utc": latest_ticker,
             "candles_by_timeframe": latest_candles,
-            "latest_hunter_candidates": candidates,
-            "all_historical_hunter_candidates": historical_candidates,
-            "all_pattern_runs": pattern_runs,
-            "all_pattern_discoveries": pattern_discoveries,
-            "all_backtest_runs": backtest_runs,
-            "all_hunter_signal_evaluations": signal_evaluations,
             "historical_hunter_learning": learning_summary,
             "recent_collection_errors": errors,
-            "data_policy": "Complete historical research outputs and Hunter evaluations; raw market microdata and secrets remain outside this public snapshot.",
+            "data_policy": "Public continuity summary only: aggregate table counts and anonymized evaluation totals. Full market rows, symbol-level candidates, features, discovered rules and credentials remain in private storage.",
         }
 
         OUT.mkdir(parents=True, exist_ok=True)
@@ -228,18 +155,8 @@ def main() -> None:
             f"| {r['timeframe']} | {r['symbols']} | {r['rows']:,} | {r['latest_candle_time_ms']} |"
             for r in latest_candles
         )
-        lines += ["", "## Latest Hunter candidates", ""]
-        if candidates:
-            lines += ["| Captured at | Symbol | Direction | Score | Reasons |",
-                      "|---|---|---|---:|---|"]
-            for c in candidates:
-                reasons = ", ".join(c.get("reasons", []))
-                lines.append(
-                    f"| {c.get('captured_at','')} | {c.get('symbol','')} | "
-                    f"{c.get('direction','')} | {c.get('score','')} | {reasons} |"
-                )
-        else:
-            lines.append("No Hunter candidates are recorded yet.")
+        lines += ["", "## Historical Hunter candidate archive", ""]
+        lines.append(f"Total candidate records retained in the private database: {counts.get('hunter_candidates', 0):,}.")
         lines += ["", "## Historical Hunter signal evaluation", ""]
         if learning_summary:
             lines += [
