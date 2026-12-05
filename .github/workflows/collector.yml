@@ -115,6 +115,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
         run: python -m analysis.hunter
 
+      - name: Evaluate all historical Hunter candidates and record learning
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
+        run: python -m learning.signal_evaluator
+
       - name: Send new Hunter candidates to Telegram
         if: (github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *') && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
         run: python -m notifications.telegram --send-candidates
