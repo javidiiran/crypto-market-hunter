@@ -92,7 +92,7 @@ def write_partition(kind: str, day: str, rows: list[dict]) -> list[dict]:
             "part": index, "parts_for_day": len(chunks),
             "row_count": len(chunk), "rows": chunk,
         }
-        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\\n"
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n"
         size = len(encoded.encode("utf-8"))
         path.write_text(encoded, encoding="utf-8")
         outputs.append({"path": path.as_posix(), "rows": len(chunk), "bytes": size})
