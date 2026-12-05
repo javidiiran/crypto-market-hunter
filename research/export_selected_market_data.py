@@ -8,6 +8,7 @@ trade IDs or full order-book payloads.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -352,19 +353,21 @@ def main() -> None:
             "orderbook_hourly": export_orderbooks(db),
             "trade_flow_5m": export_trade_flow(db),
             "collection_errors": export_collection_errors(db),
-            # Complete public-market source rows, including original payloads.
-            "raw_candles": export_raw_table(db, "candles", "candle_time_ms", "raw_candles", milliseconds=True),
-            "raw_ticker_snapshots": export_raw_table(db, "ticker_snapshots", "captured_at", "raw_ticker_snapshots"),
-            "raw_orderbook_snapshots": export_raw_table(db, "orderbook_snapshots", "captured_at", "raw_orderbook_snapshots"),
-            "raw_trades": export_raw_table(db, "trades", "trade_time", "raw_trades"),
-            "raw_events": export_raw_table(db, "raw_events", "captured_at", "raw_events"),
-            "raw_instruments": export_raw_table(db, "instruments", "updated_at", "raw_instruments"),
+            # Full raw publication is opt-in because the repository is public.
+            **({
+                "raw_candles": export_raw_table(db, "candles", "candle_time_ms", "raw_candles", milliseconds=True),
+                "raw_ticker_snapshots": export_raw_table(db, "ticker_snapshots", "captured_at", "raw_ticker_snapshots"),
+                "raw_orderbook_snapshots": export_raw_table(db, "orderbook_snapshots", "captured_at", "raw_orderbook_snapshots"),
+                "raw_trades": export_raw_table(db, "trades", "trade_time", "raw_trades"),
+                "raw_events": export_raw_table(db, "raw_events", "captured_at", "raw_events"),
+                "raw_instruments": export_raw_table(db, "instruments", "updated_at", "raw_instruments"),
+            } if os.getenv("PUBLISH_FULL_RAW_MARKET_DATA", "").strip().lower() == "true" else {}),
         }
         manifest = {
             "schema_version": 1,
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
             "source": "Google Drive cumulative SQLite, restored into the validated GitHub Actions workspace",
-            "access_policy": "Public selected analytical market data. The full SQLite database remains private in Drive. Public exports include historical public-market rows and payloads; credentials and private account data are excluded.",
+            "access_policy": "Public selected analytical market data. The full SQLite database remains private in Drive. Full raw publication is opt-in via PUBLISH_FULL_RAW_MARKET_DATA=true because this GitHub repository is public; credentials and private account data are excluded.",
             "datasets": outputs,
         }
         ROOT.mkdir(parents=True, exist_ok=True)
