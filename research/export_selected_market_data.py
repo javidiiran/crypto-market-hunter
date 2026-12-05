@@ -1,9 +1,8 @@
-"""Export analysis-ready, non-secret market history into public date partitions.
+"""Export selected and full raw market history into private Drive JSON partitions.
 
-The full SQLite database remains in Google Drive. This export deliberately
-publishes selected market detail (closed candles, hourly ticker metrics,
-order-book pressure summaries, and 5-minute trade-flow summaries), not raw
-trade IDs or full order-book payloads.
+The cumulative SQLite database remains authoritative in Google Drive. This
+rebuildable JSON mirror is uploaded to a dedicated Drive folder, not committed
+to the public Git repository.
 """
 from __future__ import annotations
 
@@ -17,7 +16,7 @@ from statistics import mean
 
 from config import DB_PATH
 
-ROOT = Path("research/market_data")
+ROOT = Path(os.getenv("MARKET_DATA_EXPORT_ROOT", "data/drive_json_export"))
 MAX_FILE_BYTES = 8 * 1024 * 1024
 
 
@@ -366,8 +365,8 @@ def main() -> None:
         manifest = {
             "schema_version": 1,
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-            "source": "Google Drive cumulative SQLite, restored into the validated GitHub Actions workspace",
-            "access_policy": "Public selected analytical market data. The full SQLite database remains private in Drive. Full raw publication is opt-in via PUBLISH_FULL_RAW_MARKET_DATA=true because this GitHub repository is public; credentials and private account data are excluded.",
+            "source": "validated cumulative SQLite copy restored from Google Drive",
+            "access_policy": "Private Google Drive JSON mirror of public-market data. The cumulative SQLite database remains authoritative. Raw market payloads are included; credentials and private account data are not exported.",
             "datasets": outputs,
         }
         ROOT.mkdir(parents=True, exist_ok=True)
