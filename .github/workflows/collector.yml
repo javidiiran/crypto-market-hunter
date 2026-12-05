@@ -57,25 +57,32 @@ jobs:
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
       - name: Prepare database directories
-        run: mkdir -p data/restore/artifact data/restore/drive data/restore/r2
+        run: mkdir -p data/restore/artifact data/restore/artifact_research data/restore/drive data/restore/r2
 
       # The artifact is a rolling working checkpoint only. It is not the permanent
       # raw archive; Google Drive receives the raw-only SQLite snapshot every 6h.
-      - name: Restore latest rolling GitHub database checkpoint
+      - name: Restore latest rolling and post-research GitHub checkpoints
         id: artifact_restore
         continue-on-error: true
         run: |
-          latest_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "market-hunter-db" and .expired == false)] | sort_by(.created_at) | last | .workflow_run.id // empty')
-          if [ -n "$latest_run" ]; then
-            echo "Downloading rolling database checkpoint from run $latest_run"
-            gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name market-hunter-db --dir data/restore/artifact
-            found=$(find data/restore/artifact -type f -name market_hunter.sqlite3 -print -quit)
-            if [ -n "$found" ] && [ "$found" != "data/restore/artifact/market_hunter.sqlite3" ]; then
-              cp "$found" data/restore/artifact/market_hunter.sqlite3
+          restore_artifact() {
+            artifact_name="$1"
+            target_dir="$2"
+            latest_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq "[.artifacts[] | select(.name == \"$artifact_name\" and .expired == false)] | sort_by(.created_at) | last | .workflow_run.id // empty")
+            if [ -n "$latest_run" ]; then
+              echo "Downloading $artifact_name checkpoint from run $latest_run"
+              gh run download "$latest_run" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir "$target_dir"
+              found=$(find "$target_dir" -type f -name market_hunter.sqlite3 -print -quit)
+              target="$target_dir/market_hunter.sqlite3"
+              if [ -n "$found" ] && [ "$found" != "$target" ]; then
+                cp "$found" "$target"
+              fi
+            else
+              echo "No unexpired $artifact_name checkpoint exists."
             fi
-          else
-            echo "No unexpired rolling database checkpoint exists."
-          fi
+          }
+          restore_artifact "market-hunter-db" "data/restore/artifact"
+          restore_artifact "market-hunter-research-db" "data/restore/artifact_research"
 
       # Drive is read on the 6-hour sync boundary, or used to bootstrap if no
       # rolling artifact exists. Routine 5-minute collection runs do not call Drive.
@@ -128,6 +135,28 @@ jobs:
         id: post_collection_validation
         if: always() && steps.collector.outcome == 'success'
         run: python -m storage.validate_db
+
+      # First persist the just-collected cumulative database as a rolling GitHub checkpoint.
+      # This is temporary Actions storage, not a raw-data commit in the public Git repository.
+      - name: Upload pre-research cumulative database checkpoint
+        id: raw_checkpoint_upload
+        if: always() && steps.post_collection_validation.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-hunter-db
+          path: data/market_hunter.sqlite3
+          retention-days: 90
+          if-no-files-found: error
+          compression-level: 6
+
+      - name: Prune superseded rolling database checkpoints
+        if: always() && steps.raw_checkpoint_upload.outcome == 'success'
+        run: |
+          old_ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "market-hunter-db" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id')
+          for artifact_id in $old_ids; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" >/dev/null
+          done
+          echo "Kept the newest pre-research checkpoint."
 
       # Durable raw-only Drive sync occurs only at the 6-hour boundary or a manual run.
       - name: Save raw-only SQLite archive to Google Drive
@@ -189,26 +218,26 @@ jobs:
             echo "Research summary is unchanged."
           fi
 
-      # Save the full working database after research. If research fails, always preserve the raw collection first.
-      - name: Upload rolling cumulative database checkpoint
-        id: artifact_upload
-        if: always() && steps.post_collection_validation.outcome == 'success'
+      # Keep the post-research DB separately so the next run restores learned history too.
+      - name: Upload post-research cumulative database checkpoint
+        id: research_checkpoint_upload
+        if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
         uses: actions/upload-artifact@v4
         with:
-          name: market-hunter-db
+          name: market-hunter-research-db
           path: data/market_hunter.sqlite3
           retention-days: 90
           if-no-files-found: error
           compression-level: 6
 
-      - name: Remove superseded temporary database checkpoints
-        if: always() && steps.artifact_upload.outcome == 'success'
+      - name: Prune superseded post-research checkpoints
+        if: always() && steps.research_checkpoint_upload.outcome == 'success'
         run: |
-          old_ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "market-hunter-db" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id')
+          old_ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "market-hunter-research-db" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id')
           for artifact_id in $old_ids; do
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" >/dev/null
           done
-          echo "Kept the newest rolling checkpoint. Historical research reports are not deleted."
+          echo "Kept the newest post-research checkpoint. Historical research summaries remain append-only in GitHub."
 
       - name: Database and collection freshness summary
         if: always()
