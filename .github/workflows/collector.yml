@@ -90,6 +90,10 @@ jobs:
           restore-keys: |
             market-hunter-db-
 
+      - name: Validate restored cumulative SQLite archive
+        if: hashFiles('data/market_hunter.sqlite3') != ''
+        run: python -m storage.validate_db
+
       - name: Compile Python sources
         run: python -m compileall -q .
 
