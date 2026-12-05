@@ -210,7 +210,7 @@ jobs:
 
       # Publish derived research only; raw candles, trades, order books and tickers
       # are never committed to the public repository.
-      # Selected data archive includes operational error/gap diagnostics.
+      # Selected archive includes candles, gaps, ticker, order-book, trade-flow and collection diagnostics.
       - name: Publish append-only research summary archive to GitHub
         if: success() && steps.drive_push.outcome == 'success' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.schedule == '30 2 * * *' || github.event.schedule == '30 8 * * *' || github.event.schedule == '30 14 * * *' || github.event.schedule == '30 20 * * *')
         run: |
