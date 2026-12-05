@@ -64,26 +64,30 @@ def parse_levels(raw: str) -> list[tuple[float, float]]:
     return result
 
 
-def write_partition(kind: str, day: str, rows: list[dict]) -> dict:
+def write_partition(kind: str, day: str, rows: list[dict]) -> list[dict]:
     folder = ROOT / kind
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{day}.json"
-    payload = {
-        "schema_version": 1,
-        "dataset": kind,
-        "date_utc": day,
-        "row_count": len(rows),
-        "rows": rows,
-    }
-    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n"
-    size = len(encoded.encode("utf-8"))
-    if size > MAX_FILE_BYTES:
-        raise RuntimeError(
-            f"Export partition too large ({size} bytes): {path}. "
-            "Reduce partition granularity before publishing."
-        )
-    path.write_text(encoded, encoding="utf-8")
-    return {"path": path.as_posix(), "rows": len(rows), "bytes": size}
+    chunks = [rows[i:i + 5000] for i in range(0, len(rows), 5000)] or [[]]
+    outputs = []
+    for index, chunk in enumerate(chunks):
+        suffix = "" if len(chunks) == 1 else f"_part_{index:03d}"
+        path = folder / f"{day}{suffix}.json"
+        payload = {
+            "schema_version": 1,
+            "dataset": kind,
+            "date_utc": day,
+            "part": index,
+            "parts_for_day": len(chunks),
+            "row_count": len(chunk),
+            "rows": chunk,
+        }
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\\n"
+        size = len(encoded.encode("utf-8"))
+        if size > MAX_FILE_BYTES:
+            raise RuntimeError(f"Export partition too large ({size} bytes): {path}")
+        path.write_text(encoded, encoding="utf-8")
+        outputs.append({"path": path.as_posix(), "rows": len(chunk), "bytes": size})
+    return outputs
 
 
 def table_exists(db: sqlite3.Connection, name: str) -> bool:
@@ -108,7 +112,7 @@ def export_candles(db: sqlite3.Connection) -> list[dict]:
             "open": r["open"], "high": r["high"], "low": r["low"],
             "close": r["close"], "volume": r["volume"],
         })
-    return [write_partition("candles", day, rows) for day, rows in sorted(partitions.items())]
+    return [part for day, rows in sorted(partitions.items()) for part in write_partition("candles", day, rows)]
 
 
 def export_tickers(db: sqlite3.Connection) -> list[dict]:
@@ -151,7 +155,7 @@ def export_tickers(db: sqlite3.Connection) -> list[dict]:
             "change_24h_last": rows[-1]["change_24h"],
             "spread_mean": mean(spreads) if spreads else None,
         })
-    return [write_partition("ticker_hourly", day, rows) for day, rows in sorted(partitions.items())]
+    return [part for day, rows in sorted(partitions.items()) for part in write_partition("ticker_hourly", day, rows)]
 
 
 def export_orderbooks(db: sqlite3.Connection) -> list[dict]:
@@ -191,7 +195,7 @@ def export_orderbooks(db: sqlite3.Connection) -> list[dict]:
             "depth_imbalance_max": max(imbalances) if imbalances else None,
             "spread_bps_mean": mean(spreads) if spreads else None,
         })
-    return [write_partition("orderbook_hourly", day, rows) for day, rows in sorted(partitions.items())]
+    return [part for day, rows in sorted(partitions.items()) for part in write_partition("orderbook_hourly", day, rows)]
 
 
 def export_trade_flow(db: sqlite3.Connection) -> list[dict]:
@@ -238,7 +242,7 @@ def export_trade_flow(db: sqlite3.Connection) -> list[dict]:
             "buy_sell_size_ratio": (buy / sell) if sell else None,
             "vwap": (total_value / total_size) if total_size else None,
         })
-    return [write_partition("trade_flow_5m", day, rows) for day, rows in sorted(partitions.items())]
+    return [part for day, rows in sorted(partitions.items()) for part in write_partition("trade_flow_5m", day, rows)]
 
 
 def main() -> None:
