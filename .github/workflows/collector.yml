@@ -27,6 +27,10 @@ jobs:
       REQUEST_PAUSE_SECONDS: "0.25"
       MAX_RETRIES: "3"
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+      GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+      GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+      GOOGLE_DRIVE_DB_NAME: market_hunter.sqlite3
       R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
@@ -49,15 +53,19 @@ jobs:
       - name: Prepare database directory
         run: mkdir -p data
 
-      - name: Restore SQLite from Cloudflare R2
-        if: env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != ''
+      - name: Restore SQLite from Google Drive
+        if: env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != ''
+        run: python -m storage.drive_sync pull
+
+      - name: Restore SQLite from Cloudflare R2 fallback
+        if: hashFiles('data/market_hunter.sqlite3') == '' && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != ''
         run: python -m storage.r2_sync pull
 
       - name: Restore latest SQLite artifact
         run: |
           mkdir -p data
           if [ -f data/market_hunter.sqlite3 ]; then
-            echo "Persistent R2 database already restored; skipping artifact fallback."
+            echo "Persistent database already restored; skipping artifact fallback."
           else
             latest_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "market-hunter-db" and .expired == false)] | sort_by(.created_at) | last | .workflow_run.id // empty')
             if [ -n "$latest_run" ]; then
@@ -102,7 +110,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 0 * * *'
         run: python -m analysis.hunter
 
-      - name: Save updated SQLite database to Cloudflare R2
+      - name: Save updated SQLite database to Google Drive
+        if: always() && env.GOOGLE_DRIVE_CLIENT_ID != '' && env.GOOGLE_DRIVE_CLIENT_SECRET != '' && env.GOOGLE_DRIVE_REFRESH_TOKEN != '' && hashFiles('data/market_hunter.sqlite3') != ''
+        run: python -m storage.drive_sync push
+
+      - name: Save updated SQLite database to Cloudflare R2 fallback
         if: always() && env.R2_ACCOUNT_ID != '' && env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.R2_BUCKET != '' && hashFiles('data/market_hunter.sqlite3') != ''
         run: python -m storage.r2_sync push
 
